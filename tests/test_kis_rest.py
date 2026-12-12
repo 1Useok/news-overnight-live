@@ -417,3 +417,95 @@ def test_server_time_and_is_trading_day() -> None:
             assert await md.is_trading_day(date(2026, 5, 4)) is True
 
     asyncio.run(run())
+
+
+def test_opens_reads_stck_oprc_and_omits_zero_missing_and_failures() -> None:
+    async def run() -> None:
+        fixed_now = datetime(2026, 5, 1, 9, 5, 0, tzinfo=KST)
+        requested: list[str] = []
+
+        payloads: dict[str, dict[str, str]] = {
+            "005930": {"stck_oprc": "71200"},
+            "000660": {"stck_oprc": "148500"},
+            "111111": {"stck_oprc": "0"},      # 시가 미형성 -> 제외
+            "222222": {"stck_oprc": ""},       # 공백 -> 제외
+            "333333": {},                      # 필드 누락 -> 제외
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/oauth2/tokenP":
+                return _token_response()
+            assert request.url.path == "/uapi/domestic-stock/v1/quotations/inquire-price"
+            assert request.headers["tr_id"] == "FHKST01010100"
+            assert request.url.params["FID_COND_MRKT_DIV_CODE"] == "J"
+            code = request.url.params["FID_INPUT_ISCD"]
+            requested.append(code)
+            if code == "999999":
+                return httpx.Response(200, json={"rt_cd": "1", "msg_cd": "ERR", "msg1": "종목 없음"})
+            if code == "888888":
+                raise httpx.ReadTimeout("timeout")
+            return httpx.Response(200, json={"rt_cd": "0", "msg_cd": "0", "msg1": "OK", "output": payloads[code]})
+
+        creds = Credentials("Q_KEY", "Q_SEC", "real")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            tokens = TokenProvider(creds, client, clock=lambda: fixed_now)
+            rest = KisRest(creds, tokens, client, calls_per_sec=1000.0)
+            md = KisMarketData(rest, clock=lambda: fixed_now)
+
+            assert await md.opens([]) == {}
+            assert requested == []
+
+            codes = ["005930", "005930", "000660", "111111", "222222", "333333", "999999", "888888"]
+            result = await md.opens(codes)
+            assert result == {"005930": 71200.0, "000660": 148500.0}
+            # 중복 코드는 한 번만 조회한다
+            assert requested.count("005930") == 1
+
+    asyncio.run(run())
+
+
+def test_closes_reads_last_price_and_acml_vol_and_omits_invalid_and_failures() -> None:
+    async def run() -> None:
+        fixed_now = datetime(2026, 5, 1, 15, 35, 0, tzinfo=KST)
+        requested: list[str] = []
+
+        payloads: dict[str, dict[str, str]] = {
+            "005930": {"stck_prpr": "75100", "acml_vol": "12345678"},
+            "000660": {"stck_prpr": "151000", "acml_vol": "0"},      # 종가 유효, 거래량 0
+            "111111": {"stck_prpr": "0", "acml_vol": "1000"},        # 가격 0 -> 제외
+            "222222": {"stck_prpr": "12000", "acml_vol": ""},        # 거래량 누락 -> 제외
+            "333333": {"acml_vol": "5000"},                          # 가격 누락 -> 제외
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/oauth2/tokenP":
+                return _token_response()
+            assert request.url.path == "/uapi/domestic-stock/v1/quotations/inquire-price"
+            assert request.headers["tr_id"] == "FHKST01010100"
+            code = request.url.params["FID_INPUT_ISCD"]
+            requested.append(code)
+            if code == "999999":
+                return httpx.Response(200, json={"rt_cd": "1", "msg_cd": "ERR", "msg1": "종목 없음"})
+            if code == "888888":
+                raise httpx.ReadTimeout("timeout")
+            return httpx.Response(200, json={"rt_cd": "0", "msg_cd": "0", "msg1": "OK", "output": payloads[code]})
+
+        creds = Credentials("Q_KEY", "Q_SEC", "real")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            tokens = TokenProvider(creds, client, clock=lambda: fixed_now)
+            rest = KisRest(creds, tokens, client, calls_per_sec=1000.0)
+            md = KisMarketData(rest, clock=lambda: fixed_now)
+
+            assert await md.closes([]) == {}
+            assert requested == []
+
+            codes = ["005930", "000660", "111111", "222222", "333333", "999999", "888888"]
+            result = await md.closes(codes)
+            assert result == {
+                "005930": (75100.0, 12_345_678),
+                "000660": (151000.0, 0),
+            }
+            assert isinstance(result["005930"][0], float)
+            assert isinstance(result["005930"][1], int)
+
+    asyncio.run(run())

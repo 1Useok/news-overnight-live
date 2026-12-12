@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
 
@@ -22,6 +22,7 @@ from newslive.oms.types import AuctionQuote
 from newslive.signal.types import MarketSnapshot, QuoteSnapshot
 
 logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 # 공식 예제 저장소(koreainvestment/open-trading-api) 기준 경로와 TR ID
 INQUIRE_PRICE_PATH = "/uapi/domestic-stock/v1/quotations/inquire-price"
@@ -362,6 +363,28 @@ def _parse_quote_snapshot(code: str, output: Mapping[str, Any], ts: datetime) ->
     )
 
 
+def _parse_open_price(_code: str, output: Mapping[str, Any]) -> float | None:
+    """inquire-price 응답에서 당일 시가(stck_oprc)를 꺼낸다. 0 이하거나 없으면 None."""
+    # 공식 예제 저장소(koreainvestment/open-trading-api) chk_inquire_price.py 기준: stck_oprc = 주식 시가2
+    oprc = _parse_float(output.get("stck_oprc"))
+    if oprc is None or oprc <= 0:
+        return None
+    return oprc
+
+
+def _parse_close_and_volume(_code: str, output: Mapping[str, Any]) -> tuple[float, int] | None:
+    """inquire-price 응답에서 현재가(stck_prpr)와 누적 거래량(acml_vol)을 꺼낸다.
+
+    15:30 장 마감 이후에는 현재가가 종가다. 가격이 0 이하이거나 필드가 누락되면 None.
+    """
+    # 공식 예제 저장소(koreainvestment/open-trading-api) chk_inquire_price.py 기준: stck_prpr, acml_vol
+    last = _parse_float(output.get("stck_prpr"))
+    vol = _parse_int(output.get("acml_vol"))
+    if last is None or last <= 0 or vol is None or vol < 0:
+        return None
+    return last, vol
+
+
 def _derive_index_prev_close(last: float, vrss_raw: Any, sign_raw: Any) -> float:
     """현재 지수와 전일 대비(부호 포함)로부터 전일 종가를 역산한다.
 
@@ -399,7 +422,13 @@ class KisMarketData:
         self._clock = clock or _now_kst
         self._max_concurrency = max(1, max_concurrency)
 
-    async def _fetch_snapshot(self, code: str, sem: asyncio.Semaphore) -> tuple[str, QuoteSnapshot | None]:
+    async def _fetch_inquire_one(
+        self,
+        code: str,
+        sem: asyncio.Semaphore,
+        parser: Callable[[str, Mapping[str, Any]], _T | None],
+    ) -> tuple[str, _T | None]:
+        """단일 종목의 inquire-price 응답을 동시성 제한 아래 조회해 parser로 변환한다."""
         async with sem:
             try:
                 resp = await self._rest.get(
@@ -414,20 +443,38 @@ class KisMarketData:
                 if not isinstance(output, Mapping):
                     logger.warning("시세 응답 output 형식 오류 (code=%s)", code)
                     return code, None
-                snap = _parse_quote_snapshot(code, output, self._clock())
-                return code, snap
+                return code, parser(code, output)
             except (KisApiError, KisTimeout, httpx.HTTPError, ValueError) as exc:
                 logger.warning("종목 시세 조회 실패, 결과에서 제외 (code=%s): %s", code, exc)
                 return code, None
 
-    async def snapshots(self, codes: Iterable[str]) -> dict[str, QuoteSnapshot]:
-        """종목별 현재 시세를 속도 제한 아래 동시 조회한다. 실패한 종목은 결과에서 빠진다."""
+    async def _fetch_inquire_batch(
+        self,
+        codes: Iterable[str],
+        parser: Callable[[str, Mapping[str, Any]], _T | None],
+    ) -> dict[str, _T]:
+        """여러 종목에 inquire-price를 속도 제한 아래 동시 조회하고 유효 결과만 모은다."""
         unique_codes = list(dict.fromkeys(codes))
         if not unique_codes:
             return {}
         sem = asyncio.Semaphore(self._max_concurrency)
-        results = await asyncio.gather(*(self._fetch_snapshot(c, sem) for c in unique_codes))
-        return {code: snap for code, snap in results if snap is not None}
+        results = await asyncio.gather(*(self._fetch_inquire_one(c, sem, parser) for c in unique_codes))
+        return {code: val for code, val in results if val is not None}
+
+    async def snapshots(self, codes: Iterable[str]) -> dict[str, QuoteSnapshot]:
+        """종목별 현재 시세를 속도 제한 아래 동시 조회한다. 실패한 종목은 결과에서 빠진다."""
+        return await self._fetch_inquire_batch(
+            codes,
+            lambda code, output: _parse_quote_snapshot(code, output, self._clock()),
+        )
+
+    async def opens(self, codes: Iterable[str]) -> dict[str, float]:
+        """종목별 당일 시가(stck_oprc)를 동시 조회한다. 실패하거나 0·누락이면 제외한다."""
+        return await self._fetch_inquire_batch(codes, _parse_open_price)
+
+    async def closes(self, codes: Iterable[str]) -> dict[str, tuple[float, int]]:
+        """종목별 (현재가/종가, 누적 거래량 acml_vol)을 동시 조회한다. 실패·누락 시 제외한다."""
+        return await self._fetch_inquire_batch(codes, _parse_close_and_volume)
 
     async def kospi(self) -> MarketSnapshot:
         """KOSPI(0001) 현재 지수와 역산한 전일 종가를 돌려준다."""

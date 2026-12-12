@@ -1,0 +1,247 @@
+"""종가 실행: 마지막 수집 → 점수 → 선정 → 결정 기록 → 종가 단일가 매수 → 대조 → 결과 기록.
+
+하루에 한 번 14:55쯤 시작해 15:31쯤 끝난다. 어느 단계에서 죽어도 같은 명령을 다시 실행하면 이어서 진행한다.
+- 결정 기록이 이미 있으면 다시 계산하지 않고 그 기록의 주문 계획을 쓴다(선정이 두 번 달라지지 않는다).
+- 주문은 식별자가 정해져 있고 원장에 먼저 기록되므로 다시 실행해도 두 번 나가지 않는다.
+
+시각표(기본값)
+    15:00:05  마지막 수집과 점수 계산
+    15:19:30  후보 종목 시세와 KOSPI 조회, 선정, 결정 기록 저장
+    15:20:05  지정가 매수 전송(접속매매가 끝난 뒤)
+    15:28:30  예상 체결 수량 대비 참여율 점검, 초과분 취소
+    15:29:50  단일가 직전 누적 거래량 기록
+    15:30:40  종가와 단일가 거래량 확인, 대조, 결과 기록
+"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time, timedelta
+
+from newslive.market.master import Listing
+from newslive.oms.types import OrderState, OrderType, Side
+from newslive.session.runtime import Runtime
+from newslive.session.signal import SignalResult
+from newslive.signal.select import picks, select
+from newslive.signal.sizing import cap_quantity, plan_order
+from newslive.signal.types import OrderPlan, QuoteSnapshot
+
+log = logging.getLogger(__name__)
+_WORKING = (OrderState.ACCEPTED, OrderState.PARTIAL)
+_WARNED = ("02", "03")   # 투자경고, 투자위험
+
+
+@dataclass(frozen=True)
+class CloseTimes:
+    final_sync: time = time(15, 0, 5)
+    snapshot: time = time(15, 19, 30)
+    order: time = time(15, 20, 5)
+    cap_check: time = time(15, 28, 30)
+    pre_close: time = time(15, 29, 50)
+    post_close: time = time(15, 30, 40)
+    auction_poll_s: int = 60
+
+
+def _with_master(quote: QuoteSnapshot, listing: Listing | None) -> QuoteSnapshot:
+    """시세 응답의 시장 조치와 종목 마스터의 시장 조치 중 하나라도 걸리면 제외한다."""
+    if listing is None:
+        return quote
+    flagged = quote.flagged or listing.administrative or listing.liquidation or listing.warning_code in _WARNED
+    return replace(quote, halted=quote.halted or listing.halted, flagged=flagged)
+
+
+async def _decide(rt: Runtime, day: date, times: CloseTimes, tradable: bool | None) -> dict:
+    s, clock = rt.settings, rt.clock
+    reasons: list[str] = []
+    if tradable is None:
+        reasons.append("거래일 여부를 확인하지 못했다")
+    if day in s.no_entry_days:
+        reasons.append("거래 시간이 바뀌는 날 또는 그 전일")
+    if (kill := rt.kill.reason()) is not None:
+        reasons.append(f"차단 스위치: {kill}")
+    if (held := rt.ledger.positions()):
+        reasons.append(f"팔지 못한 보유분이 있다({', '.join(sorted(held))})")
+
+    skew: float | None = None
+    try:
+        before = clock.now()
+        server = await rt.market.server_time()
+        middle = before + (clock.now() - before) / 2
+        skew = (middle - server).total_seconds()   # 서버 시각은 초 단위로 잘려 오므로 1초까지는 차이가 아니다
+        if abs(skew) > s.max_clock_skew_s:
+            reasons.append(f"PC 시계와 서버 시각의 차이 {skew:+.1f}초")
+    except Exception as exc:
+        reasons.append(f"서버 시각 조회 실패: {type(exc).__name__}")
+
+    await clock.sleep_until(rt.when(day, times.final_sync))
+    signal: SignalResult | None = None
+    try:
+        signal = await rt.signal(day, clock.now())
+        reasons += signal.problems
+    except Exception as exc:
+        log.exception("신호 계산 실패")
+        reasons.append(f"신호 계산 실패: {type(exc).__name__}")
+    firm_days = signal.firm_days if signal else []
+
+    await clock.sleep_until(rt.when(day, times.snapshot))
+    quotes: dict[str, QuoteSnapshot] = {}
+    kospi = None
+    try:
+        raw = await rt.market.snapshots([f.code for f in firm_days if f.score is not None])
+        quotes = {code: _with_master(q, rt.listings.get(code)) for code, q in raw.items()}
+        kospi = await rt.market.kospi()
+    except Exception as exc:
+        log.exception("시세 조회 실패")
+        reasons.append(f"시세 조회 실패: {type(exc).__name__}")
+    decided_at = clock.now()
+
+    decisions = select(firm_days, quotes, kospi, decided_at, s.selection) if kospi is not None else []
+    plans = []
+    for d in picks(decisions):
+        q = quotes[d.code]
+        plan = plan_order(d.code, q.last, q.upper_limit, s.sizing)
+        if plan is not None:   # 한 주가 한 칸보다 비싸면 그 칸은 현금으로 둔다
+            plans.append({"code": plan.code, "name": rt.name(plan.code), "last": q.last, "limit_price": plan.limit_price, "qty": plan.qty})
+    if decided_at.timetz().replace(tzinfo=None) > s.limits.buy_until:
+        reasons.append("매수 시간 창이 지났다")
+
+    payload = {
+        "mode": s.mode,
+        "decided_at": decided_at,
+        "clock_skew_s": None if skew is None else round(skew, 3),
+        "model_sha256": signal.model_sha256 if signal else "",
+        "params": {"selection": s.selection, "sizing": s.sizing},
+        "collection": {"articles": signal.funnel.get("articles", 0) if signal else 0, "outlets": signal.collection if signal else {}},
+        "funnel": signal.funnel if signal else {},
+        "firms_scored": sum(1 for f in firm_days if f.score is not None),
+        "kospi": None if kospi is None else {"last": kospi.kospi_last, "prev_close": kospi.kospi_prev_close,
+                                              "down_day": kospi.kospi_last < kospi.kospi_prev_close},
+        # 종목별 판정. 왜 뽑혔고 왜 빠졌는지를 그대로 남긴다(기사 제목과 본문은 싣지 않는다)
+        "candidates": [{"code": d.code, "name": rt.name(d.code), "score": d.score, "n_articles": d.n_articles, "ret": d.ret,
+                        "reason": d.reason, "rank": d.rank} for d in decisions],
+        "plans": plans,
+        "no_trade_reasons": list(dict.fromkeys(reasons)),
+    }
+    decision = rt.journal.write_decision(day, payload)
+    rt.journal.rebuild_index()
+    rt.publish(day, ["decision.json"], f"journal: {day.isoformat()} decision")
+    return decision
+
+
+async def _auction_quotes(rt: Runtime, codes: list[str]) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for code in codes:
+        try:
+            q = await rt.market.auction(code)
+        except Exception as exc:
+            log.warning("예상 체결 조회 실패 %s: %s", code, exc)
+            continue
+        if q is not None:
+            out[code] = {"ts": q.ts.isoformat(), "expected_price": q.expected_price, "expected_qty": q.expected_qty}
+    return out
+
+
+async def watch_auction(rt: Runtime, codes: list[str], until: datetime, every_s: int) -> tuple[list[dict], dict[str, dict]]:
+    """`until`까지 일정 간격으로 예상 체결가·수량을 기록하고, `until` 시점의 값을 따로 돌려준다."""
+    series: list[dict] = []
+    tick = rt.clock.now()
+    while codes and tick < until:
+        await rt.clock.sleep_until(tick)
+        series.append(await _auction_quotes(rt, codes))
+        tick += timedelta(seconds=every_s)
+    await rt.clock.sleep_until(until)
+    last = await _auction_quotes(rt, codes) if codes else {}
+    series.append(last)
+    return series, last
+
+
+async def safe_closes(rt: Runtime, codes: list[str]) -> dict[str, tuple[float, int]]:
+    try:
+        return await rt.market.closes(codes) if codes else {}
+    except Exception as exc:
+        log.warning("현재가·거래량 조회 실패: %s", exc)
+        return {}
+
+
+def save_private(rt: Runtime, name: str, payload: object) -> None:
+    if rt.work_dir is None:
+        return
+    rt.work_dir.mkdir(parents=True, exist_ok=True)
+    (rt.work_dir / name).write_text(json.dumps(payload, ensure_ascii=False, default=str), encoding="utf-8")
+
+
+async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) -> dict:
+    s, clock, service = rt.settings, rt.clock, rt.service
+    await service.recover(day)
+    tradable = await rt.trading_day(day)
+    if tradable is False:
+        log.info("%s: 휴장일", day)
+        return {"skipped": "휴장일"}
+    if rt.ledger.orders(day):
+        await service.reconcile(day, final=False)   # 아침 매도가 장중에 뒤늦게 체결됐을 수 있다
+
+    decision = rt.journal.read(day, "decision") or await _decide(rt, day, times, tradable)
+    plans = [] if decision["no_trade_reasons"] else [OrderPlan(p["code"], p["limit_price"], p["qty"]) for p in decision["plans"]]
+    ref_price = {p["code"]: p["last"] for p in decision["plans"]}
+    codes = [p["code"] for p in decision["plans"]]   # 주문을 내지 않는 날에도 종가는 기록한다(가상 성과 계산용)
+
+    await clock.sleep_until(rt.when(day, times.order))
+    ids = {p.code: service.client_order_id(day, Side.BUY, p.code) for p in plans}
+    for p in plans:
+        rec = await service.submit(day, p.code, Side.BUY, p.qty, OrderType.LIMIT, p.limit_price)
+        log.info("매수 %s %d주 @%d → %s", p.code, p.qty, p.limit_price, rec.state.value)
+
+    # 단일가 동안 예상 체결을 지켜보다가 한 번 참여율을 점검한다
+    series, expected = await watch_auction(rt, [p.code for p in plans], rt.when(day, times.cap_check), times.auction_poll_s)
+    cuts: dict[str, int] = {}
+    for p in plans:
+        rec = rt.ledger.get(ids[p.code])
+        if rec is None or rec.state not in _WORKING:
+            continue
+        expected_qty = expected.get(p.code, {}).get("expected_qty")
+        target = cap_quantity(rec.leaves, expected_qty, s.sizing.participation_cap)
+        if target < rec.leaves and await service.reduce(rec.client_order_id, target):
+            cuts[p.code] = target
+            log.info("참여율 상한: %s 남은 수량 %d → %d (예상 체결 %s주)", p.code, rec.leaves, target, expected_qty)
+
+    await clock.sleep_until(rt.when(day, times.pre_close))
+    before = await safe_closes(rt, codes)
+    await clock.sleep_until(rt.when(day, times.post_close))
+    after = await safe_closes(rt, codes)
+    # 15:20~15:30에는 접속매매가 없으므로 누적 거래량의 증가분이 종가 단일가 거래량이다
+    auction = {c: (price, max(volume - before[c][1], 0) if c in before else volume) for c, (price, volume) in after.items()}
+
+    settle = getattr(rt.driver, "settle_auction", None)
+    if settle is not None:
+        await settle(auction, clock.now(), expire_buys=True)
+    problems = await service.reconcile(day, final=True)
+
+    buys = []
+    for p in plans:
+        rec = rt.ledger.get(ids[p.code])
+        close_price, volume = auction.get(p.code, (None, None))
+        avg = rec.avg_price if rec else None
+        buys.append({
+            "code": p.code, "name": rt.name(p.code), "ref_price": ref_price[p.code], "limit_price": p.limit_price, "qty": p.qty,
+            "state": rec.state.value if rec else "MISSING", "filled_qty": rec.filled_qty if rec else 0, "avg_price": avg,
+            "close": close_price, "auction_volume": volume, "expected_qty_at_check": expected.get(p.code, {}).get("expected_qty"),
+            "cut_to": cuts.get(p.code),
+            # 한도 가격이 종가보다 낮아 못 산 경우. 백테스트는 종가에 샀다고 가정하므로 이 차이를 따로 센다
+            "missed_by_limit": bool(close_price and close_price > p.limit_price),
+            "slippage_bp": None if not (avg and close_price) else round((avg / close_price - 1) * 1e4, 2),
+            "participation": None if not (rec and rec.filled_qty and volume) else round(rec.filled_qty / volume, 4),
+        })
+    result = {
+        "mode": s.mode,
+        "closes": {c: {"close": price, "auction_volume": volume, "ref_price": ref_price.get(c)} for c, (price, volume) in auction.items()},
+        "auction_volume_known": bool(before) or not codes,
+        "buys": buys,
+        "buy_value": round(sum((b["avg_price"] or 0) * b["filled_qty"] for b in buys)),
+        "reconcile_problems": problems,
+    }
+    save_private(rt, f"auction_close_{day.isoformat()}.json", series)
+    rt.journal.write_result(day, result)
+    rt.journal.rebuild_index()
+    rt.publish(day, ["decision.json", "result.json"], f"journal: {day.isoformat()} close")
+    return result

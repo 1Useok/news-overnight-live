@@ -45,6 +45,14 @@ class MarketData(Protocol):
     async def auction(self, code: str) -> AuctionQuote | None:
         """단일가 시간대의 예상 체결. 값이 없으면 None."""
 
+    async def opens(self, codes: Iterable[str]) -> dict[str, float]:
+        """당일 시가. 아직 시가가 없는 종목은 빠진다."""
+
+    async def closes(self, codes: Iterable[str]) -> dict[str, tuple[float, int]]:
+        """(현재가, 누적 거래량). 장 마감 뒤에는 현재가가 종가다."""
+
+    async def is_trading_day(self, day: date) -> bool: ...
+
     async def server_time(self) -> datetime:
         """브로커 서버 시각(시계 차이 점검용)."""
 
