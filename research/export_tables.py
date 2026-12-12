@@ -64,7 +64,7 @@ def limit_buffer(picks: pd.DataFrame) -> None:
     p = p[(p["prev_raw"] > 0) & p["r_1519"].notna()]
     drift = p["c0_raw"] / (p["prev_raw"] * (1 + p["r_1519"])) - 1      # 15:19 가격 대비 종가
     net = p["ret_cto"] - (e13.BUY_FEE + e13.SELL_FEE)
-    days = picks["date"].nunique()
+    days = p["date"].nunique()   # 선정이 있었던 날
     rows = [{"buffer": "없음(시장가)", "missed_share": 0.0, "mean_net_bp_filled": net.mean() * 1e4, "mean_net_bp_missed": np.nan,
              "sum_net_bp_per_day": net.sum() / N / days * 1e4}]
     for b in (0.005, 0.01, 0.02, 0.03, 0.05, 0.10):
@@ -114,12 +114,12 @@ def main() -> None:
     pd.DataFrame(fills).round(4).to_csv(OUT / "fill_assumptions.csv", index=False, encoding="utf-8")
 
     # 선정 종목 수와 종가 단일가에서 내 주문이 차지하는 크기(종목은 내보내지 않는다)
-    tr = trades["design_3"]
+    tr = trades[f"design_{len(TWO)}"]   # 운용과 같은 매체 구성
     part = (e13.CAPITAL / N) / tr["cav"]
     bins = pd.cut(part, [0, 0.01, 0.05, 0.10, 0.5, np.inf], labels=["<1%", "1~5%", "5~10%", "10~50%", ">50%"])
     g = tr.assign(bin=bins).groupby("bin", observed=False)
     pd.DataFrame({"trades": g.size(), "mean_overnight_bp": g["ret_cto"].mean() * 1e4}).round(2).to_csv(OUT / "participation_bins.csv", encoding="utf-8")
-    per_day = trades["ideal_3"].groupby("date").size().reindex(cal).fillna(0).astype(int)
+    per_day = trades[f"ideal_{len(TWO)}"].groupby("date").size().reindex(cal).fillna(0).astype(int)
     per_day.value_counts().sort_index().rename("days").rename_axis("names_per_day").to_csv(OUT / "names_per_day.csv", encoding="utf-8")
 
     limit_buffer(trades[f"ideal_{len(TWO)}"])
