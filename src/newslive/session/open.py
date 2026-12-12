@@ -99,7 +99,7 @@ async def run_open(rt: Runtime, day: date, times: OpenTimes = OpenTimes()) -> di
     if not held and not paper_codes:
         if already:   # 매도는 끝났다. 기록에 빠진 것이 있으면 채운다
             _, touched = record_sells(rt, day)
-            rt.journal.rebuild_index()
+            rt.refresh()
             for d in sorted(touched):
                 await rt.publish(d, ["result.json"], f"journal: {d.isoformat()} open ({day.isoformat()})")
         return {"skipped": "팔 것이 없다"}
@@ -193,7 +193,7 @@ async def run_open(rt: Runtime, day: date, times: OpenTimes = OpenTimes()) -> di
             })
             touched.add(prev_day)
 
-    rt.journal.rebuild_index()
+    rt.refresh()
     for d in sorted(touched):
         await rt.publish(d, ["result.json"], f"journal: {d.isoformat()} open ({day.isoformat()})")
     return out

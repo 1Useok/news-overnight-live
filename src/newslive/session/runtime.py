@@ -19,6 +19,7 @@ from newslive.oms.drivers.base import Driver, MarketData
 from newslive.oms.ledger import Ledger
 from newslive.oms.risk import KillSwitch
 from newslive.oms.service import OrderService
+from newslive.report import summary
 from newslive.report.journal import Journal, git_commit
 from newslive.session.signal import SignalResult
 
@@ -56,6 +57,11 @@ class Runtime:
             log.warning("거래일 조회 실패: %s", exc)
             return None
 
+    def refresh(self) -> None:
+        """날짜별 기록에서 색인(`index.csv`)과 요약(`README.md`)을 다시 만든다."""
+        self.journal.rebuild_index()
+        summary.write(self.journal, self.settings.sizing.capital)
+
     async def publish(self, day: date, names: list[str], message: str, *, push: bool = True) -> None:
         """그날의 기록 파일을 커밋한다(설정에서 켠 경우).
 
@@ -64,6 +70,6 @@ class Runtime:
         """
         if not self.settings.git_commit:
             return
-        paths = [self.journal.dir / day.isoformat() / n for n in names] + [self.journal.dir / "index.csv"]
+        paths = [self.journal.dir / day.isoformat() / n for n in names] + [self.journal.dir / "index.csv", self.journal.dir / "README.md"]
         await asyncio.to_thread(git_commit, self.settings.root, [p for p in paths if p.exists()], message,
                                 push=push and self.settings.git_push)

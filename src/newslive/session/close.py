@@ -143,7 +143,7 @@ async def _decide(rt: Runtime, day: date, times: CloseTimes, tradable: bool | No
         "no_trade_reasons": list(dict.fromkeys(reasons)),
     }
     decision = rt.journal.write_decision(day, payload)
-    rt.journal.rebuild_index()
+    rt.refresh()
     # 주문 전에 커밋까지 해 둔다. 원격 전송은 오래 걸릴 수 있어 주문이 끝난 뒤의 커밋에 맡긴다
     await rt.publish(day, ["decision.json"], f"journal: {day.isoformat()} decision", push=False)
     return decision
@@ -209,6 +209,8 @@ async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) ->
     if rt.ledger.orders(day):
         await service.reconcile(day, final=False)   # 아침 매도가 장중에 뒤늦게 체결됐을 수 있다
         _, touched = record_sells(rt, day)
+        if touched:
+            rt.refresh()
         for d in sorted(touched):
             await rt.publish(d, ["result.json"], f"journal: {d.isoformat()} sells ({day.isoformat()})", push=False)
 
@@ -293,6 +295,6 @@ async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) ->
     }
     save_private(rt, f"auction_close_{day.isoformat()}.json", series)
     rt.journal.write_result(day, result)
-    rt.journal.rebuild_index()
+    rt.refresh()
     await rt.publish(day, ["decision.json", "result.json"], f"journal: {day.isoformat()} close")
     return result
