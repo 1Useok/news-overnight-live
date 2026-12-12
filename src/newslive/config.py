@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from pathlib import Path
 
@@ -30,7 +30,9 @@ class Settings:
     model_dir: Path = ROOT / "private" / "model"
     dedup_lookback_days: int = 3               # 며칠 전 기사까지 완전 중복 대상으로 볼지
     max_clock_skew_s: float = 2.0
-    selection: SelectionParams = field(default_factory=SelectionParams)
+    # 후보 수십 종목의 시세를 초당 호출 제한 아래에서 받는 데 10초 안팎이 걸린다(80종목 10.8초 실측).
+    # 15:19:30에 받기 시작하므로 30초 이내면 모두 접속매매 마지막 30초의 가격이다
+    selection: SelectionParams = field(default_factory=lambda: SelectionParams(quote_max_age_s=30.0))
     sizing: SizingParams = field(default_factory=SizingParams)
     limits: RiskLimits = field(default_factory=RiskLimits)
     no_entry_days: frozenset[date] = frozenset()   # 거래 시간이 바뀌는 날과 그 전일
@@ -46,6 +48,14 @@ class Settings:
         return self.root / "journal"
 
 
+def _typed(default, raw: dict):
+    """설정 파일의 값을 기본값과 같은 타입으로 바꿔 넣는다(예: "1.0e12"처럼 문자열로 읽힌 숫자)."""
+    known = {f.name: type(getattr(default, f.name)) for f in fields(default)}
+    if unknown := set(raw) - set(known):
+        raise ValueError(f"알 수 없는 설정 항목: {sorted(unknown)}")
+    return replace(default, **{k: known[k](v) for k, v in raw.items()})
+
+
 def load(path: Path | None = None) -> Settings:
     path = path or ROOT / "config" / "local.yaml"
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -57,9 +67,9 @@ def load(path: Path | None = None) -> Settings:
         if key in raw:
             kwargs[key] = Path(raw[key])
     if "selection" in raw:
-        kwargs["selection"] = SelectionParams(**raw["selection"])
+        kwargs["selection"] = _typed(SelectionParams(quote_max_age_s=30.0), raw["selection"])
     if "sizing" in raw:
-        kwargs["sizing"] = SizingParams(**raw["sizing"])
+        kwargs["sizing"] = _typed(SizingParams(), raw["sizing"])
     settings = Settings(no_entry_days=frozenset(date.fromisoformat(str(d)) for d in days), **kwargs)
     if settings.mode not in MODES:
         raise ValueError(f"mode는 {MODES} 중 하나여야 한다: {settings.mode}")

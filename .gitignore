@@ -37,3 +37,6 @@ venv/
 .idea/
 .vscode/
 *.log
+
+# 로컬 설정
+config/local.yaml

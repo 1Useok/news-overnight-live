@@ -1,0 +1,31 @@
+# 이 파일을 config/local.yaml 로 복사해 고친다. local.yaml 은 저장소에 올라가지 않는다.
+# 적지 않은 항목은 기본값을 쓴다(src/newslive/config.py).
+
+# sim       주문을 밖으로 보내지 않고, 실제 종가·시가와 단일가 거래량으로 체결을 계산한다
+# kis-mock  한국투자증권 모의투자 계좌로 주문한다
+# kis-live  실계좌로 주문한다. allow_live: true, 명령줄 --live, 20일 이상의 기록이 모두 있어야 열린다
+mode: sim
+allow_live: false
+
+# 결정·결과 기록을 저장소에 자동으로 커밋할지, 원격으로 올릴지
+git_commit: true
+git_push: false
+
+# 전략 규칙. 2026-12-01에 고정한 값이며 운용 중에는 바꾸지 않는다
+selection:
+  r_min: 0.03
+  r_max: 0.10
+  limit_up_r: 0.294
+  big_cap: 1.0e+12
+  top_n: 3
+  quote_max_age_s: 30.0
+sizing:
+  capital: 2000000
+  slots: 3
+  limit_buffer: 0.03
+  participation_cap: 0.10
+
+# 비공개 자료 위치(기본값은 private/ 아래)
+# alias_history: private/resources/company_alias_history.csv
+# alias_overrides: private/resources/news_tagging_alias_filter_overrides.csv
+# model_dir: private/model

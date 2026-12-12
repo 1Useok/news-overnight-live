@@ -38,9 +38,13 @@ CHK_HOLIDAY_PATH = "/uapi/domestic-stock/v1/quotations/chk-holiday"
 CHK_HOLIDAY_TR_ID = "CTCA0903R"
 
 _DEFAULT_RATE_LIMIT: dict[str, float] = {
-    "real": 15.0,  # KIS 실전 초당 20건 제한에 여유를 둔 값
+    "real": 10.0,  # KIS 실전 초당 20건 제한의 절반. 15건으로는 실제 조회에서 초당 제한 오류가 났다
     "demo": 1.0,   # KIS 모의 초당 2건 제한에 여유를 둔 값
 }
+
+_RATE_LIMIT_MSG_CD = "EGW00201"   # 초당 거래건수 초과
+_RATE_LIMIT_RETRIES = 3
+_RATE_LIMIT_BACKOFF_S = 0.4
 
 # ---------------------------------------------------------------------------
 # inquire-price 응답 필드 → QuoteSnapshot.halted / flagged 매핑 표
@@ -272,14 +276,22 @@ class KisRest:
         tr_cont: str = "",
         extra_headers: Mapping[str, str] | None = None,
     ) -> KisResponse:
-        return await self.request(
-            "GET",
-            path,
-            tr_id=tr_id,
-            params=params,
-            tr_cont=tr_cont,
-            extra_headers=extra_headers,
-        )
+        """조회 요청. 초당 호출 제한에 걸리면 잠깐 쉬고 다시 보낸다(주문인 POST는 다시 보내지 않는다)."""
+        for attempt in range(_RATE_LIMIT_RETRIES + 1):
+            try:
+                return await self.request(
+                    "GET",
+                    path,
+                    tr_id=tr_id,
+                    params=params,
+                    tr_cont=tr_cont,
+                    extra_headers=extra_headers,
+                )
+            except KisApiError as exc:
+                if exc.msg_cd != _RATE_LIMIT_MSG_CD or attempt == _RATE_LIMIT_RETRIES:
+                    raise
+                await asyncio.sleep(_RATE_LIMIT_BACKOFF_S * (attempt + 1))
+        raise AssertionError("도달하지 않는다")
 
     async def post(
         self,
