@@ -34,6 +34,9 @@ INQUIRE_ASKING_PRICE_TR_ID = "FHKST01010200"
 INQUIRE_INDEX_PRICE_PATH = "/uapi/domestic-stock/v1/quotations/inquire-index-price"
 INQUIRE_INDEX_PRICE_TR_ID = "FHPUP02100000"
 
+INQUIRE_DAILY_PRICE_PATH = "/uapi/domestic-stock/v1/quotations/inquire-daily-price"
+INQUIRE_DAILY_PRICE_TR_ID = "FHKST01010400"
+
 CHK_HOLIDAY_PATH = "/uapi/domestic-stock/v1/quotations/chk-holiday"
 CHK_HOLIDAY_TR_ID = "CTCA0903R"
 
@@ -376,8 +379,7 @@ def _parse_quote_snapshot(code: str, output: Mapping[str, Any], ts: datetime) ->
 
 
 def _parse_open_price(_code: str, output: Mapping[str, Any]) -> float | None:
-    """inquire-price 응답에서 당일 시가(stck_oprc)를 꺼낸다. 0 이하거나 없으면 None."""
-    # 공식 예제 저장소(koreainvestment/open-trading-api) chk_inquire_price.py 기준: stck_oprc = 주식 시가2
+    """시세 응답 한 행에서 시가(stck_oprc)를 꺼낸다. 0 이하거나 없으면 None."""
     oprc = _parse_float(output.get("stck_oprc"))
     if oprc is None or oprc <= 0:
         return None
@@ -481,8 +483,38 @@ class KisMarketData:
         )
 
     async def opens(self, codes: Iterable[str]) -> dict[str, float]:
-        """종목별 당일 시가(stck_oprc)를 동시 조회한다. 실패하거나 0·누락이면 제외한다."""
-        return await self._fetch_inquire_batch(codes, _parse_open_price)
+        """당일 시가. 아직 시가가 없는 종목은 빠진다.
+
+        현재가 조회의 시가 항목은 장이 열리기 전에는 직전 거래일의 값을 그대로 돌려준다(휴일 조회로 확인).
+        그래서 날짜가 붙어 나오는 일자별 시세를 쓰고, 첫 행의 날짜가 오늘일 때만 시가로 인정한다.
+        """
+        today = self._clock().strftime("%Y%m%d")
+        sem = asyncio.Semaphore(self._max_concurrency)
+
+        async def one(code: str) -> tuple[str, float | None]:
+            async with sem:
+                try:
+                    resp = await self._rest.get(
+                        INQUIRE_DAILY_PRICE_PATH,
+                        tr_id=INQUIRE_DAILY_PRICE_TR_ID,
+                        params={
+                            "FID_COND_MRKT_DIV_CODE": "J",
+                            "FID_INPUT_ISCD": code,
+                            "FID_PERIOD_DIV_CODE": "D",
+                            "FID_ORG_ADJ_PRC": "1",   # 수정주가를 반영하지 않은 실제 체결 가격
+                        },
+                    )
+                except (KisApiError, KisTimeout, httpx.HTTPError) as exc:
+                    logger.warning("시가 조회 실패, 결과에서 제외 (code=%s): %s", code, exc)
+                    return code, None
+                rows = resp.body.get("output")
+                first = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], Mapping) else None
+                if first is None or str(first.get("stck_bsop_date", "")).strip() != today:
+                    return code, None
+                return code, _parse_open_price(code, first)
+
+        results = await asyncio.gather(*(one(c) for c in dict.fromkeys(codes)))
+        return {code: price for code, price in results if price is not None}
 
     async def closes(self, codes: Iterable[str]) -> dict[str, tuple[float, int]]:
         """종목별 (현재가/종가, 누적 거래량 acml_vol)을 동시 조회한다. 실패·누락 시 제외한다."""

@@ -430,21 +430,26 @@ def test_opens_reads_stck_oprc_and_omits_zero_missing_and_failures() -> None:
             "111111": {"stck_oprc": "0"},      # 시가 미형성 -> 제외
             "222222": {"stck_oprc": ""},       # 공백 -> 제외
             "333333": {},                      # 필드 누락 -> 제외
+            "444444": {"stck_oprc": "9900"},   # 전일 시가(오늘 행 없음) -> 제외
         }
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == "/oauth2/tokenP":
                 return _token_response()
-            assert request.url.path == "/uapi/domestic-stock/v1/quotations/inquire-price"
-            assert request.headers["tr_id"] == "FHKST01010100"
+            assert request.url.path == "/uapi/domestic-stock/v1/quotations/inquire-daily-price"
+            assert request.headers["tr_id"] == "FHKST01010400"
             assert request.url.params["FID_COND_MRKT_DIV_CODE"] == "J"
+            assert request.url.params["FID_PERIOD_DIV_CODE"] == "D"
             code = request.url.params["FID_INPUT_ISCD"]
             requested.append(code)
             if code == "999999":
                 return httpx.Response(200, json={"rt_cd": "1", "msg_cd": "ERR", "msg1": "종목 없음"})
             if code == "888888":
                 raise httpx.ReadTimeout("timeout")
-            return httpx.Response(200, json={"rt_cd": "0", "msg_cd": "0", "msg1": "OK", "output": payloads[code]})
+            # 일자별 시세: 첫 행이 가장 최근 거래일. 444444는 아직 오늘 행이 없어 전일 행이 맨 앞에 온다
+            day = "20260430" if code == "444444" else "20260501"
+            rows = [{"stck_bsop_date": day, **payloads[code]}, {"stck_bsop_date": "20260429", "stck_oprc": "1"}]
+            return httpx.Response(200, json={"rt_cd": "0", "msg_cd": "0", "msg1": "OK", "output": rows})
 
         creds = Credentials("Q_KEY", "Q_SEC", "real")
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
@@ -455,7 +460,7 @@ def test_opens_reads_stck_oprc_and_omits_zero_missing_and_failures() -> None:
             assert await md.opens([]) == {}
             assert requested == []
 
-            codes = ["005930", "005930", "000660", "111111", "222222", "333333", "999999", "888888"]
+            codes = ["005930", "005930", "000660", "111111", "222222", "333333", "444444", "999999", "888888"]
             result = await md.opens(codes)
             assert result == {"005930": 71200.0, "000660": 148500.0}
             # 중복 코드는 한 번만 조회한다

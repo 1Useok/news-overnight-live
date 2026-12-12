@@ -180,7 +180,9 @@ def test_late_start_still_decides_once(tmp_path):
     # 매수 시간 창이 지난 뒤에 처음 실행되면 결정만 기록하고 주문은 내지 않는다
     rt = start(tmp_path / "late", at(DAY, 15, 29, 45))
     run(run_close(rt, DAY))
-    assert buys(rt) == {} and any("시간 창" in r for r in rt.journal.read(DAY, "decision")["no_trade_reasons"])
+    d = rt.journal.read(DAY, "decision")
+    assert buys(rt) == {} and any("시간 창" in r for r in d["no_trade_reasons"])
+    assert d["candidates"] == [] and d["plans"] == []   # 늦은 시각의 시세로는 고르지 않는다
 
 
 def test_delayed_open_and_unsold_position(tmp_path):

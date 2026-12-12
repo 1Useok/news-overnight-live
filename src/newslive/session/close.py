@@ -74,26 +74,32 @@ async def _decide(rt: Runtime, day: date, times: CloseTimes, tradable: bool | No
     except Exception as exc:
         reasons.append(f"서버 시각 조회 실패: {type(exc).__name__}")
 
-    await clock.sleep_until(rt.when(day, times.final_sync))
+    # 매수 시간 창이 지난 뒤에 처음 실행됐다면 선정하지 않는다. 그 시각의 시세로 고른 종목은 규칙대로 고른 것이 아니다
+    late = clock.now().timetz().replace(tzinfo=None) > s.limits.buy_until
     signal: SignalResult | None = None
-    try:
-        signal = await rt.signal(day, clock.now())
-        reasons += signal.problems
-    except Exception as exc:
-        log.exception("신호 계산 실패")
-        reasons.append(f"신호 계산 실패: {type(exc).__name__}")
-    firm_days = signal.firm_days if signal else []
-
-    await clock.sleep_until(rt.when(day, times.snapshot))
     quotes: dict[str, QuoteSnapshot] = {}
     kospi = None
-    try:
-        raw = await rt.market.snapshots([f.code for f in firm_days if f.score is not None])
-        quotes = {code: _with_master(q, rt.listings.get(code)) for code, q in raw.items()}
-        kospi = await rt.market.kospi()
-    except Exception as exc:
-        log.exception("시세 조회 실패")
-        reasons.append(f"시세 조회 실패: {type(exc).__name__}")
+    if late:
+        reasons.append("매수 시간 창이 지난 뒤에 실행됐다")
+    else:
+        await clock.sleep_until(rt.when(day, times.final_sync))
+        try:
+            signal = await rt.signal(day, clock.now())
+            reasons += signal.problems
+        except Exception as exc:
+            log.exception("신호 계산 실패")
+            reasons.append(f"신호 계산 실패: {type(exc).__name__}")
+    firm_days = signal.firm_days if signal else []
+
+    if not late:
+        await clock.sleep_until(rt.when(day, times.snapshot))
+        try:
+            raw = await rt.market.snapshots([f.code for f in firm_days if f.score is not None])
+            quotes = {code: _with_master(q, rt.listings.get(code)) for code, q in raw.items()}
+            kospi = await rt.market.kospi()
+        except Exception as exc:
+            log.exception("시세 조회 실패")
+            reasons.append(f"시세 조회 실패: {type(exc).__name__}")
     decided_at = clock.now()
 
     decisions = select(firm_days, quotes, kospi, decided_at, s.selection) if kospi is not None else []
@@ -103,8 +109,8 @@ async def _decide(rt: Runtime, day: date, times: CloseTimes, tradable: bool | No
         plan = plan_order(d.code, q.last, q.upper_limit, s.sizing)
         if plan is not None:   # 한 주가 한 칸보다 비싸면 그 칸은 현금으로 둔다
             plans.append({"code": plan.code, "name": rt.name(plan.code), "last": q.last, "limit_price": plan.limit_price, "qty": plan.qty})
-    if decided_at.timetz().replace(tzinfo=None) > s.limits.buy_until:
-        reasons.append("매수 시간 창이 지났다")
+    if not late and decided_at.timetz().replace(tzinfo=None) > s.limits.buy_until:
+        reasons.append("선정이 매수 시간 창 안에 끝나지 않았다")
 
     payload = {
         "mode": s.mode,
@@ -216,6 +222,12 @@ async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) ->
     if settle is not None:
         await settle(auction, clock.now(), expire_buys=True)
     problems = await service.reconcile(day, final=True)
+    try:
+        # 백테스트는 '내린 날'을 종가 기준으로 판정했고 운용은 15:19에 판정한다. 둘이 얼마나 다른지 보려고 종가 지수도 남긴다
+        k = await rt.market.kospi()
+        kospi_close = {"last": k.kospi_last, "prev_close": k.kospi_prev_close, "down_day": k.kospi_last < k.kospi_prev_close}
+    except Exception:
+        kospi_close = None
 
     buys = []
     for p in plans:
@@ -236,6 +248,7 @@ async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) ->
         "mode": s.mode,
         "closes": {c: {"close": price, "auction_volume": volume, "ref_price": ref_price.get(c)} for c, (price, volume) in auction.items()},
         "auction_volume_known": bool(before) or not codes,
+        "kospi_close": kospi_close,
         "buys": buys,
         "buy_value": round(sum((b["avg_price"] or 0) * b["filled_qty"] for b in buys)),
         "reconcile_problems": problems,
