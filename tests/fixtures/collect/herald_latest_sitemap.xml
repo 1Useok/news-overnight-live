@@ -1,0 +1,37 @@
+  
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <url>
+    <loc>https://biz.heraldcorp.com/article/8000001</loc>
+    <changefreq>hourly</changefreq>
+    <news:news>
+      <news:publication>
+        <news:name>헤럴드경제</news:name>
+        <news:language>ko</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-11T10:30:45+09:00</news:publication_date>
+      <news:title><![CDATA[
+      한빛바이오, 임상 3상 중간 결과 공개…글로벌 판권 논의
+      ]]></news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://biz.heraldcorp.com/article/8000002</loc>
+    <changefreq>hourly</changefreq>
+    <news:news>
+      <news:publication>
+        <news:name>헤럴드경제</news:name>
+        <news:language>ko</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-11T14:59:59+09:00</news:publication_date>
+      <news:title><![CDATA[
+        가온에너지,   해외   배터리   합작법인   설립
+      ]]></news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://biz.heraldcorp.com/article/8000003</loc>
+    <changefreq>hourly</changefreq>
+  </url>
+</urlset>

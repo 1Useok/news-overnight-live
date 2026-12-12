@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://www.mk.co.kr/news/stock/9000001</loc>
+    <news:news>
+      <news:publication>
+        <news:name>매일경제</news:name>
+        <news:language>ko</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-11T09:00:00+09:00</news:publication_date>
+      <news:title>가상전자, 신규 반도체 공장 증설 발표</news:title>
+      <news:keywords>가상전자,반도체</news:keywords>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://www.mk.co.kr/news/business/9000002</loc>
+    <news:news>
+      <news:publication>
+        <news:name>매일경제</news:name>
+        <news:language>ko</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-11T06:00:00Z</news:publication_date>
+      <news:title>청솔물산, 친환경 소재 수출 계약 체결</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://www.mk.co.kr/news/economy/9000003</loc>
+    <news:news>
+      <news:publication>
+        <news:name>매일경제</news:name>
+        <news:language>ko</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-11T10:15:00</news:publication_date>
+      <news:title>시간대가 빠져 건너뛰어야 하는 항목</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://www.mk.co.kr/news/economy/9000004</loc>
+    <news:news>
+      <news:publication>
+        <news:name>매일경제</news:name>
+        <news:language>ko</news:language>
+      </news:publication>
+      <news:publication_date>not-a-date</news:publication_date>
+      <news:title>시각 형식이 틀려 건너뛰어야 하는 항목</news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>https://www.mk.co.kr/news/economy/9000005</loc>
+    <news:news>
+      <news:publication>
+        <news:name>매일경제</news:name>
+        <news:language>ko</news:language>
+      </news:publication>
+      <news:publication_date>2026-12-11T11:00:00+09:00</news:publication_date>
+      <news:title>   </news:title>
+    </news:news>
+  </url>
+  <url>
+    <loc>not-a-url</loc>
+    <news:news>
+      <news:publication_date>2026-12-11T11:30:00+09:00</news:publication_date>
+      <news:title>주소가 잘못된 항목</news:title>
+    </news:news>
+  </url>
+</urlset>
