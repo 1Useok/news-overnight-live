@@ -153,8 +153,11 @@ def render(out: dict) -> str:
                      f"(종가 {b['close']:,.0f}){cut}{miss}")
     lines += ["", f"다음 날({r.get('sell_date', '-')}) 시가 단일가 매도"]
     for x in r.get("sells", []):
+        if x["pnl_net"] is None:
+            lines.append(f"  {x['code']}  체결되지 않음({x['state']})")
+            continue
         lines.append(f"  {x['code']}  {x['qty']}주 @ {x['sell_avg']:,.0f} (시가 {x['open']:,.0f})  "
                      f"수익률 {x['ret_gross_bp']:+.0f}bp, 비용 뒤 손익 {x['pnl_net']:+,}원")
-    lines += ["", f"실제 손익 {r.get('pnl_net', 0):+,}원 / 규칙대로 모두 체결됐다면 {r.get('paper_ret_bp')}bp(자본 대비, 비용 포함)",
+    lines += ["", f"실제 손익 {r.get('pnl_net') or 0:+,}원 / 규칙대로 모두 체결됐다면 {r.get('paper_ret_bp')}bp(자본 대비, 비용 포함)",
               f"기록 해시 사슬: {'이상 없음' if not out['chain'] else '불일치 ' + ', '.join(out['chain'])}"]
     return "\n".join(lines)

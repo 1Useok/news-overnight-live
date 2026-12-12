@@ -27,6 +27,7 @@ import httpx
 from newslive import demo
 from newslive.clock import KST, SystemClock
 from newslive.config import Settings, load, order_credentials, quote_credentials
+from newslive.lock import ProcessLock
 from newslive.report.journal import Journal
 from newslive.session.runtime import Runtime
 
@@ -34,6 +35,7 @@ log = logging.getLogger("newslive")
 COLLECT_EVERY_MIN = 10
 COLLECT_UNTIL = time(14, 56)      # 마지막 수집(15:00:05)은 종가 실행이 한다
 MIN_RECORD_DAYS_FOR_LIVE = 20     # 실전 주문을 열기 전에 쌓여 있어야 하는 기록 일수(약 4주)
+EXIT_UNSOLD, EXIT_BUSY = 2, 3     # 팔지 못한 보유분이 남음 / 같은 원장을 쓰는 다른 실행이 진행 중
 
 
 def _logging(settings: Settings, name: str) -> None:
@@ -115,8 +117,13 @@ async def _runtime(settings: Settings, stack: AsyncExitStack, day: date, *, live
     kill = KillSwitch(settings.root / "KILL", work / "kill.json")
     limits = replace(settings.limits, capital=settings.sizing.capital, slots=settings.sizing.slots)
     service = OrderService(ledger, driver, PreTrade(ledger, kill, limits), kill, clock)
-    if settings.mode == "sim" or hts_id:
+    if settings.mode == "sim":
         await driver.subscribe_reports(service.on_report)
+    elif hts_id:
+        try:
+            await driver.subscribe_reports(service.on_report)
+        except Exception as exc:   # 통보 연결이 안 돼도 주문과 조회는 된다. 특히 매도를 막아서는 안 된다
+            log.warning("실시간 체결 통보에 연결하지 못했다. 체결은 조회로 대조한다: %s", exc)
     else:
         log.warning("HTS ID가 없어 실시간 체결 통보를 받지 않는다. 체결은 조회로 대조한다.")
 
@@ -136,9 +143,16 @@ async def _runtime(settings: Settings, stack: AsyncExitStack, day: date, *, live
 async def _close(settings: Settings, live: bool) -> int:
     from newslive.session.close import run_close
     day = datetime.now(KST).date()
-    async with AsyncExitStack() as stack:
-        rt = await _runtime(settings, stack, day, live=live, with_signal=True)
-        result = await run_close(rt, day)
+    lock = ProcessLock(settings.state_dir / settings.mode / "trade.lock")
+    if not lock.acquire():
+        log.error("같은 원장을 쓰는 다른 실행이 진행 중이라 시작하지 않는다.")
+        return EXIT_BUSY
+    try:
+        async with AsyncExitStack() as stack:
+            rt = await _runtime(settings, stack, day, live=live, with_signal=True)
+            result = await run_close(rt, day)
+    finally:
+        lock.release()
     log.info("종가 실행 끝: %s", {k: v for k, v in result.items() if k in ("skipped", "buy_value", "reconcile_problems")})
     return 0
 
@@ -146,17 +160,24 @@ async def _close(settings: Settings, live: bool) -> int:
 async def _open(settings: Settings, live: bool) -> int:
     from newslive.session.open import run_open
     day = datetime.now(KST).date()
-    async with AsyncExitStack() as stack:
-        rt = await _runtime(settings, stack, day, live=live, with_signal=False)
-        if rt.journal.latest_before(day) is not None:
-            from newslive.market.master import load_universe
-            try:
-                rt.listings = await asyncio.to_thread(load_universe, httpx.Client(timeout=30.0), settings.state_dir / "master", day)
-            except Exception as exc:   # 종목명은 기록을 읽기 좋게 할 뿐이다. 없어도 매도는 한다
-                log.warning("종목 마스터를 받지 못했다: %s", exc)
-        result = await run_open(rt, day)
-    log.info("시가 실행 끝: %s", {k: v for k, v in result.items() if k in ("skipped", "sell_notes", "sell_reconcile_problems")})
-    return 0
+    lock = ProcessLock(settings.state_dir / settings.mode / "trade.lock")
+    if not lock.acquire():
+        log.error("같은 원장을 쓰는 다른 실행이 진행 중이라 시작하지 않는다.")
+        return EXIT_BUSY
+    try:
+        async with AsyncExitStack() as stack:
+            rt = await _runtime(settings, stack, day, live=live, with_signal=False)
+            if rt.journal.latest_before(day) is not None:
+                from newslive.market.master import load_universe
+                try:
+                    rt.listings = await asyncio.to_thread(load_universe, httpx.Client(timeout=30.0), settings.state_dir / "master", day)
+                except Exception as exc:   # 종목명은 기록을 읽기 좋게 할 뿐이다. 없어도 매도는 한다
+                    log.warning("종목 마스터를 받지 못했다: %s", exc)
+            result = await run_open(rt, day)
+    finally:
+        lock.release()
+    log.info("시가 실행 끝: %s", {k: v for k, v in result.items() if k in ("skipped", "sell_notes", "sell_reconcile_problems", "unsold")})
+    return EXIT_UNSOLD if result.get("unsold") else 0
 
 
 def _collect(settings: Settings, once: bool) -> int:

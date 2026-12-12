@@ -53,17 +53,30 @@ def _typed(default, raw: dict):
     known = {f.name: type(getattr(default, f.name)) for f in fields(default)}
     if unknown := set(raw) - set(known):
         raise ValueError(f"알 수 없는 설정 항목: {sorted(unknown)}")
-    return replace(default, **{k: known[k](v) for k, v in raw.items()})
+    return replace(default, **{k: _cast(k, known[k], v) for k, v in raw.items()})
+
+
+def _cast(name: str, kind: type, value):
+    if kind is bool:
+        # bool("false")는 True다. 켜고 끄는 값은 YAML의 true/false로만 받는다
+        if not isinstance(value, bool):
+            raise ValueError(f"{name}은 true 또는 false여야 한다: {value!r}")
+        return value
+    return kind(value)
 
 
 def load(path: Path | None = None) -> Settings:
     path = path or ROOT / "config" / "local.yaml"
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
     raw = raw or {}
+    top = {"mode": str, "allow_live": bool, "dedup_lookback_days": int, "max_clock_skew_s": float, "git_commit": bool, "git_push": bool}
+    paths = ("alias_history", "alias_overrides", "model_dir")
+    if unknown := set(raw) - set(top) - set(paths) - {"selection", "sizing"}:
+        raise ValueError(f"알 수 없는 설정 항목: {sorted(unknown)}")
     special = ROOT / "config" / "special_sessions.yaml"
     days = (yaml.safe_load(special.read_text(encoding="utf-8")) or {}).get("no_entry_days", []) if special.exists() else []
-    kwargs: dict = {k: raw[k] for k in ("mode", "allow_live", "dedup_lookback_days", "max_clock_skew_s", "git_commit", "git_push") if k in raw}
-    for key in ("alias_history", "alias_overrides", "model_dir"):
+    kwargs: dict = {k: _cast(k, kind, raw[k]) for k, kind in top.items() if k in raw}
+    for key in paths:
         if key in raw:
             kwargs[key] = Path(raw[key])
     if "selection" in raw:
@@ -73,6 +86,8 @@ def load(path: Path | None = None) -> Settings:
     settings = Settings(no_entry_days=frozenset(date.fromisoformat(str(d)) for d in days), **kwargs)
     if settings.mode not in MODES:
         raise ValueError(f"mode는 {MODES} 중 하나여야 한다: {settings.mode}")
+    if settings.selection.top_n > settings.limits.max_buys_per_day:
+        raise ValueError(f"top_n({settings.selection.top_n})이 하루 매수 한도({settings.limits.max_buys_per_day})보다 크다")
     return settings
 
 

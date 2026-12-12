@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
@@ -28,14 +29,19 @@ class KillSwitch:
         if self._manual.exists():
             return "수동 정지 파일"
         if self._state.exists():
-            return json.loads(self._state.read_text(encoding="utf-8")).get("reason", "알 수 없는 사유")
+            try:
+                return json.loads(self._state.read_text(encoding="utf-8")).get("reason", "알 수 없는 사유")
+            except (ValueError, AttributeError, OSError):
+                return "차단 기록을 읽을 수 없다"   # 읽지 못하면 켜진 것으로 본다
         return None
 
     def activate(self, reason: str, now: datetime) -> None:
         if self._state.exists():
             return   # 처음 켜진 사유를 덮어쓰지 않는다
         self._state.parent.mkdir(parents=True, exist_ok=True)
-        self._state.write_text(json.dumps({"reason": reason, "at": now.isoformat()}, ensure_ascii=False), encoding="utf-8")
+        tmp = self._state.with_name(self._state.name + ".tmp")
+        tmp.write_text(json.dumps({"reason": reason, "at": now.isoformat()}, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self._state)
 
 
 @dataclass(frozen=True)

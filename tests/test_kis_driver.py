@@ -454,3 +454,70 @@ def test_subscribe_reports_uses_env_tr_id_and_hts_id() -> None:
         assert len(received) == 2
 
     asyncio.run(run())
+
+
+def _ccld_handler(rows: list[dict]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth2/tokenP":
+            return _token_response()
+        return httpx.Response(200, headers={"tr_cont": "D"}, json={"rt_cd": "0", "msg_cd": "0", "msg1": "OK", "output1": rows})
+    return handler
+
+
+def test_partial_cancel_is_a_quantity_not_a_flag() -> None:
+    """일부만 취소된 주문은 나머지가 살아 있다. 취소 수량과 취소에 필요한 조직번호를 그대로 전한다."""
+    rows = [{"odno": "0000100001", "pdno": "005930", "sll_buy_dvsn_cd": "02", "ord_qty": "155", "tot_ccld_qty": "0",
+             "avg_prvs": "0", "cncl_yn": "N", "cnc_cfrm_qty": "35", "ord_gno_brno": "91252"}]
+
+    async def run() -> None:
+        drv, _ = _make_driver("demo", _ccld_handler(rows))
+        try:
+            (order,) = await drv.orders(date(2026, 5, 1))
+            assert (order.qty, order.filled_qty, order.canceled_qty, order.org_no) == (155, 0, 35, "91252")
+        finally:
+            await drv.close()
+
+    asyncio.run(run())
+
+
+def test_cancel_order_rows_are_folded_into_the_original_order() -> None:
+    """취소 주문은 새 주문번호로 따로 조회된다. 독립된 주문으로 세면 '원장에 없는 주문'으로 잘못 잡힌다."""
+    rows = [
+        {"odno": "0000100001", "orgn_odno": "", "pdno": "005930", "sll_buy_dvsn_cd": "02", "ord_qty": "155",
+         "tot_ccld_qty": "120", "avg_prvs": "4175", "cncl_yn": "N", "cnc_cfrm_qty": "0", "ord_gno_brno": "91252"},
+        {"odno": "0000100007", "orgn_odno": "0000100001", "pdno": "005930", "sll_buy_dvsn_cd": "02", "ord_qty": "35",
+         "tot_ccld_qty": "0", "avg_prvs": "0", "cncl_yn": "Y", "cnc_cfrm_qty": "35", "ord_gno_brno": "91252"},
+    ]
+
+    async def run() -> None:
+        drv, _ = _make_driver("demo", _ccld_handler(rows))
+        try:
+            (order,) = await drv.orders(date(2026, 5, 1))
+            assert (order.broker_order_id, order.filled_qty, order.canceled_qty) == ("0000100001", 120, 35)
+        finally:
+            await drv.close()
+
+    asyncio.run(run())
+
+
+def test_token_failure_is_not_a_broker_rejection() -> None:
+    """토큰을 받지 못하면 주문 요청은 나가지 않는다. 거부로 굳히지 않고, 취소 요청에서도 예외를 밖으로 내지 않는다."""
+    posts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal posts
+        if request.url.path == "/oauth2/tokenP":
+            return httpx.Response(503, json={"error_description": "temporarily unavailable"})
+        posts += 1
+        return httpx.Response(200, json={"rt_cd": "0"})
+
+    async def run() -> None:
+        drv, _ = _make_driver("demo", handler)
+        try:
+            res = await drv.place(OrderRequest("c1", "005930", Side.SELL, 10, OrderType.MARKET))
+            assert res.status is PlaceStatus.NOT_SENT and posts == 0
+            assert await drv.cancel("0000100001", "91252", "005930", 3) is False
+        finally:
+            await drv.close()
+
+    asyncio.run(run())

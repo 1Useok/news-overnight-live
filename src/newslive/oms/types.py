@@ -89,6 +89,7 @@ class PlaceStatus(str, Enum):
     ACCEPTED = "ACCEPTED"
     REJECTED = "REJECTED"
     TIMEOUT = "TIMEOUT"           # 응답을 받지 못함. 접수 여부를 조회로 확인해야 한다
+    NOT_SENT = "NOT_SENT"         # 요청이 나가지 않았음이 확실함(인증 실패 등). 다시 보낼 수 있다
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,12 @@ class BrokerOrder:
     qty: int
     filled_qty: int
     avg_price: float
-    canceled: bool
+    canceled_qty: int = 0         # 취소가 확인된 수량. 일부만 취소된 주문은 나머지가 아직 살아 있다
+    org_no: str = ""              # 정정·취소 때 필요한 주문 조직번호
+
+    @property
+    def canceled(self) -> bool:
+        return self.canceled_qty > 0
 
 
 @dataclass(frozen=True)

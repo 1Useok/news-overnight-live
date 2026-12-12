@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -55,9 +56,14 @@ class Runtime:
             log.warning("거래일 조회 실패: %s", exc)
             return None
 
-    def publish(self, day: date, names: list[str], message: str) -> None:
-        """그날의 기록 파일을 커밋한다(설정에서 켠 경우)."""
+    async def publish(self, day: date, names: list[str], message: str, *, push: bool = True) -> None:
+        """그날의 기록 파일을 커밋한다(설정에서 켠 경우).
+
+        git은 별도 스레드에서 돌린다. 느려져도 체결 통보 연결과 시각표가 멈추지 않는다.
+        주문 직전의 커밋은 `push=False`로 부른다. 원격 전송은 주문이 끝난 뒤의 커밋에서 함께 한다.
+        """
         if not self.settings.git_commit:
             return
         paths = [self.journal.dir / day.isoformat() / n for n in names] + [self.journal.dir / "index.csv"]
-        git_commit(self.settings.root, [p for p in paths if p.exists()], message, push=self.settings.git_push)
+        await asyncio.to_thread(git_commit, self.settings.root, [p for p in paths if p.exists()], message,
+                                push=push and self.settings.git_push)

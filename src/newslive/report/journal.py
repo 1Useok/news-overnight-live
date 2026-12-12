@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import logging
+import os
 import subprocess
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime
@@ -43,6 +45,14 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """임시 파일에 다 쓴 뒤 이름을 바꾼다. 쓰다가 죽어도 반쯤 쓰인 파일이 남지 않는다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="")
+    os.replace(tmp, path)
+
+
 def _digest(payload: dict) -> str:
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
@@ -69,8 +79,7 @@ class Journal:
             return json.loads(path.read_text(encoding="utf-8"))
         body = {"date": day.isoformat(), **_plain(payload), "prev_hash": self.previous_hash(day)}
         body["hash"] = _digest(body)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_atomic(path, json.dumps(body, ensure_ascii=False, indent=2))
         return body
 
     def read(self, day: date, name: str) -> dict | None:
@@ -80,18 +89,25 @@ class Journal:
     def write_result(self, day: date, payload: dict) -> dict:
         """같은 날의 기존 결과에 덧붙인다(시가 실행이 전일 결과에 매도 내용을 더할 때 쓴다)."""
         merged = {**(self.read(day, "result") or {"date": day.isoformat()}), **_plain(payload)}
-        path = self._day_dir(day) / "result.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_atomic(self._day_dir(day) / "result.json", json.dumps(merged, ensure_ascii=False, indent=2))
         return merged
 
     def verify_chain(self) -> list[str]:
-        """해시가 맞지 않는 날짜 목록. 비어 있으면 기록이 고쳐지지 않았다."""
+        """해시가 맞지 않는 날짜 목록. 비어 있으면 결정 기록이 고쳐지지 않았다.
+
+        사슬이 지키는 것은 결정 기록(`decision.json`)이다. 폴더 이름과 기록 안의 날짜가 다르거나 파일을 읽을 수 없어도 불일치로 본다.
+        결과 기록(`result.json`)은 다음 날 매도 내용이 덧붙는 파일이라 사슬에 넣지 않았고, 커밋 이력으로 변경을 추적한다.
+        맨 마지막 날의 기록을 통째로 지우는 것은 사슬만으로는 알 수 없다(이것도 커밋 이력에 남는다).
+        """
         broken, prev = [], ""
         for path in sorted(self.dir.glob("*/decision.json")):
-            body = json.loads(path.read_text(encoding="utf-8"))
-            claimed = body.pop("hash")
-            if body.get("prev_hash", "") != prev or _digest(body) != claimed:
+            try:
+                body = json.loads(path.read_text(encoding="utf-8"))
+                claimed = body.pop("hash")
+            except (ValueError, KeyError, AttributeError):
+                broken.append(path.parent.name)
+                continue
+            if body.get("prev_hash", "") != prev or _digest(body) != claimed or body.get("date") != path.parent.name:
                 broken.append(path.parent.name)
             prev = claimed
         return broken
@@ -112,25 +128,28 @@ class Journal:
                 "decision_hash": d["hash"][:12],
             })
         out = self.dir / "index.csv"
-        with out.open("w", newline="", encoding="utf-8") as fh:
-            writer = csv.DictWriter(fh, fieldnames=INDEX_FIELDS)
-            writer.writeheader()
-            writer.writerows(rows)
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=INDEX_FIELDS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        write_atomic(out, buffer.getvalue())
         return out
 
 
 def git_commit(root: Path, paths: list[Path], message: str, *, push: bool) -> bool:
     """기록을 커밋한다. 실패해도 매매 순서를 멈추지 않는다(기록은 파일로 이미 남아 있다)."""
+    if not paths:
+        return True   # 경로 없이 커밋하면 이 기록과 무관한 변경까지 들어간다
     try:
         rel = [str(p.relative_to(root)) for p in paths]
-        subprocess.run(["git", "add", "--", *rel], cwd=root, check=True, capture_output=True, timeout=20)
-        staged = subprocess.run(["git", "diff", "--cached", "--quiet", "--", *rel], cwd=root, timeout=20)
-        if staged.returncode == 0:
-            return True
-        subprocess.run(["git", "commit", "-m", message, "--", *rel], cwd=root, check=True, capture_output=True, timeout=20)
+        subprocess.run(["git", "add", "--", *rel], cwd=root, check=True, capture_output=True, timeout=10)
+        staged = subprocess.run(["git", "diff", "--cached", "--quiet", "--", *rel], cwd=root, timeout=10)
+        if staged.returncode != 0:
+            subprocess.run(["git", "commit", "-m", message, "--", *rel], cwd=root, check=True, capture_output=True, timeout=10)
         if push:
             subprocess.run(["git", "push"], cwd=root, check=True, capture_output=True, timeout=30)
         return True
     except (subprocess.SubprocessError, OSError, ValueError) as exc:
-        log.warning("기록 커밋 실패: %s", exc)
+        detail = getattr(exc, "stderr", b"") or b""
+        log.warning("기록 커밋 실패: %s %s", exc, detail.decode("utf-8", "replace").strip()[:300])
         return False

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -88,6 +89,10 @@ def _to_float(value: Any) -> float:
     return float(text)
 
 
+def _order_key(value: Any) -> str:
+    return str(value or "").strip().lstrip("0")
+
+
 def _parse_broker_order(row: Mapping[str, Any]) -> BrokerOrder | None:
     """inquire-daily-ccld output1 행 1건을 BrokerOrder로 바꾼다."""
     odno = str(row.get("odno") or "").strip()
@@ -105,9 +110,11 @@ def _parse_broker_order(row: Mapping[str, Any]) -> BrokerOrder | None:
     qty = _to_int(row.get("ord_qty"))
     filled_qty = _to_int(row.get("tot_ccld_qty"))
     avg_price = _to_float(row.get("avg_prvs"))
-    cncl_yn = str(row.get("cncl_yn") or "").strip().upper()
-    cnc_cfrm_qty = _to_int(row.get("cnc_cfrm_qty"))
-    canceled = cncl_yn == "Y" or cnc_cfrm_qty > 0
+    # 취소 확인 수량과 거부 수량은 더는 체결될 수 없는 수량이다.
+    # 취소 여부만 'Y'이고 수량이 비어 있으면 남은 수량이 모두 취소된 것으로 본다
+    canceled_qty = _to_int(row.get("cnc_cfrm_qty")) + _to_int(row.get("rjct_qty"))
+    if canceled_qty == 0 and str(row.get("cncl_yn") or "").strip().upper() == "Y":
+        canceled_qty = max(qty - filled_qty, 0)
 
     return BrokerOrder(
         broker_order_id=odno,
@@ -116,8 +123,31 @@ def _parse_broker_order(row: Mapping[str, Any]) -> BrokerOrder | None:
         qty=qty,
         filled_qty=filled_qty,
         avg_price=avg_price,
-        canceled=canceled,
+        canceled_qty=min(canceled_qty, max(qty - filled_qty, 0)),
+        org_no=str(row.get("ord_gno_brno") or "").strip(),
     )
+
+
+def _fold_cancel_orders(rows: list[Mapping[str, Any]]) -> list[BrokerOrder]:
+    """취소 주문은 새 주문번호를 받고 원주문번호(orgn_odno)를 달고 조회된다. 이런 행은 독립된 주문이 아니다.
+
+    목록에서 빼고, 그 취소 확인 수량을 원주문의 취소 수량에 반영한다(원주문 행에 이미 적혀 있으면 큰 쪽을 쓴다).
+    """
+    parents: dict[str, BrokerOrder] = {}
+    child_cancels: dict[str, int] = {}
+    for row in rows:
+        origin = _order_key(row.get("orgn_odno"))
+        if origin and origin != _order_key(row.get("odno")):
+            child_cancels[origin] = child_cancels.get(origin, 0) + _to_int(row.get("cnc_cfrm_qty"))
+            continue
+        parsed = _parse_broker_order(row)
+        if parsed is not None:
+            parents[_order_key(parsed.broker_order_id)] = parsed
+    out = []
+    for key, order in parents.items():
+        extra = min(child_cancels.get(key, 0), max(order.qty - order.filled_qty, 0))
+        out.append(replace(order, canceled_qty=max(order.canceled_qty, extra)))
+    return out
 
 
 class KisDriver:
@@ -178,8 +208,8 @@ class KisDriver:
         try:
             resp = await self._rest.post(ORDER_CASH_PATH, tr_id=tr_id, json_body=body)
         except KisAuthError as exc:
-            # 토큰을 못 받아 요청 자체가 나가지 않았다. 접수됐을 가능성이 없으므로 거부로 본다
-            return PlaceResult(status=PlaceStatus.REJECTED, code="AUTH", message=str(exc))
+            # 토큰을 못 받아 요청 자체가 나가지 않았다. 브로커의 판정이 아니므로 거부로 굳히지 않는다(다시 보낼 수 있다)
+            return PlaceResult(status=PlaceStatus.NOT_SENT, code="AUTH", message=str(exc))
         except KisApiError as exc:
             if not exc.rt_cd:
                 # 브로커의 판정(rt_cd) 없이 HTTP 오류만 온 경우. 게이트웨이 오류일 수 있어 접수 여부를 모른다
@@ -235,7 +265,7 @@ class KisDriver:
         try:
             await self._rest.post(ORDER_RVSECNCL_PATH, tr_id=tr_id, json_body=body)
             return True
-        except (KisApiError, KisTimeout, httpx.TransportError) as exc:
+        except (KisAuthError, KisApiError, KisTimeout, httpx.TransportError) as exc:
             logger.warning("주문 취소 실패 (order_id=%s): %s", broker_order_id, exc)
             return False
 
@@ -247,7 +277,7 @@ class KisDriver:
         fk100 = ""
         nk100 = ""
         tr_cont = ""
-        result: list[BrokerOrder] = []
+        collected: list[Mapping[str, Any]] = []
 
         for _ in range(_MAX_PAGES):
             params = {
@@ -276,11 +306,7 @@ class KisDriver:
             rows = resp.body.get("output1") or []
             if isinstance(rows, Mapping):
                 rows = [rows]
-            for row in rows:
-                if isinstance(row, Mapping):
-                    parsed = _parse_broker_order(row)
-                    if parsed is not None:
-                        result.append(parsed)
+            collected.extend(row for row in rows if isinstance(row, Mapping))
 
             if resp.tr_cont not in ("M", "F"):
                 break
@@ -288,7 +314,7 @@ class KisDriver:
             nk100 = str(resp.body.get("ctx_area_nk100") or "")
             tr_cont = "N"
 
-        return result
+        return _fold_cancel_orders(collected)
 
     async def positions(self) -> dict[str, int]:
         """보유 수량이 0보다 큰 종목만 {종목코드: 수량}으로 돌려준다."""

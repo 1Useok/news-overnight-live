@@ -223,3 +223,166 @@ def test_ledger_survives_restart(tmp_path):
     reopened = Ledger(tmp_path / "l.db")
     assert reopened.get(rec.client_order_id).state is OrderState.ACCEPTED
     assert [t["event"] for t in reopened.transitions(rec.client_order_id)] == ["INTENT", "SEND", "ACK_ACCEPT"]
+
+
+# ---- 부분 취소, 중복·역순 통보, 다시 보내기, 동시 실행 ----
+
+def test_partially_canceled_order_stays_alive_through_reconcile(env):
+    """일부만 취소한 주문을 대조가 '취소된 주문'으로 닫아 버리면, 남은 수량의 체결을 원장이 받지 못한다."""
+    _, ledger, kill, driver, service, _ = env
+    rec = run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000))
+    assert run(service.reduce(rec.client_order_id, 4))
+    assert run(service.reconcile(DAY, final=False)) == []
+    rec = ledger.get(rec.client_order_id)
+    assert (rec.state, rec.leaves) == (OrderState.ACCEPTED, 4)
+    run(driver.settle_auction({"005930": (59_500, 1_000_000)}, at(DAY, 15, 30), expire_buys=True))
+    rec = ledger.get(rec.client_order_id)
+    assert (rec.state, rec.filled_qty, rec.canceled_qty) == (OrderState.FILLED, 4, 6)
+    assert run(service.reconcile(DAY, final=True)) == [] and kill.reason() is None
+
+
+def test_reconcile_fills_in_a_missed_partial_cancel(tmp_path):
+    clock = FakeClock(at(DAY, 15, 20, 10))
+    ledger, kill, driver, service = flaky_service(tmp_path, clock)
+    driver.result = PlaceResult(PlaceStatus.ACCEPTED, broker_order_id="11", broker_org_no="06010")
+    rec = run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000))
+    driver.book = [BrokerOrder("11", "005930", Side.BUY, 10, 0, 0.0, canceled_qty=6)]   # 취소 통보가 빠졌다
+    assert run(service.reconcile(DAY, final=False)) == []
+    rec = ledger.get(rec.client_order_id)
+    assert (rec.state, rec.canceled_qty, rec.leaves) == (OrderState.ACCEPTED, 6, 4)
+
+    driver.book = [BrokerOrder("11", "005930", Side.BUY, 10, 4, 59_500.0, canceled_qty=6)]
+    driver.held = {"005930": 4}
+    assert run(service.reconcile(DAY, final=True)) == []
+    assert ledger.get(rec.client_order_id).state is OrderState.FILLED and kill.reason() is None
+
+
+def test_duplicate_cancel_report_is_applied_once(tmp_path):
+    clock = FakeClock(at(DAY, 15, 20, 10))
+    ledger, kill, driver, service = flaky_service(tmp_path, clock)
+    driver.result = PlaceResult(PlaceStatus.ACCEPTED, broker_order_id="11", broker_org_no="06010")
+    rec = run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000))
+    cancel = ExecutionReport(ReportKind.CANCELED, "11", "005930", Side.BUY, 3, 0.0, at(DAY, 15, 28, 31), "11:CANCELED:152831:3:0")
+    run(service.on_report(cancel))
+    run(service.on_report(cancel))
+    assert ledger.get(rec.client_order_id).canceled_qty == 3
+    run(service.on_report(ExecutionReport(ReportKind.FILL, "11", "005930", Side.BUY, 7, 59_900.0, at(DAY, 15, 30), "f1")))
+    assert ledger.get(rec.client_order_id).state is OrderState.FILLED and kill.reason() is None
+
+
+def test_request_that_never_left_can_be_sent_again(tmp_path):
+    """인증 실패처럼 요청이 나가지 않은 경우를 '거부'로 굳히면 같은 날 그 주문을 다시 낼 길이 없다."""
+    clock = FakeClock(at(DAY, 15, 20, 10))
+    ledger, _, driver, service = flaky_service(tmp_path, clock)
+    driver.result = PlaceResult(PlaceStatus.NOT_SENT, code="AUTH", message="토큰 발급 실패")
+    rec = run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000))
+    assert rec.state is OrderState.INTENT
+    driver.result = PlaceResult(PlaceStatus.ACCEPTED, broker_order_id="11", broker_org_no="06010")
+    assert run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000)).state is OrderState.ACCEPTED
+    assert [t["event"] for t in ledger.transitions(rec.client_order_id)] == ["INTENT", "SEND", "TIMEOUT", "NOT_FOUND", "SEND", "ACK_ACCEPT"]
+
+
+def test_reports_out_of_order_do_not_trip_the_kill_switch(tmp_path):
+    clock = FakeClock(at(DAY, 15, 20, 10))
+    ledger, kill, driver, service = flaky_service(tmp_path, clock)
+    driver.result = PlaceResult(PlaceStatus.ACCEPTED, broker_order_id="11", broker_org_no="06010")
+    rec = run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000))
+    run(service.on_report(ExecutionReport(ReportKind.FILL, "11", "005930", Side.BUY, 10, 59_900.0, at(DAY, 15, 30), "f1")))
+    run(service.on_report(ExecutionReport(ReportKind.ACCEPTED, "11", "005930", Side.BUY, 10, 0.0, at(DAY, 15, 20, 6), "a1")))   # 접수 통보가 늦게 옴
+    assert ledger.get(rec.client_order_id).state is OrderState.FILLED and kill.reason() is None
+
+    # 조회로 먼저 채운 체결의 통보가 뒤늦게 와도 두 번 세지 않고, 차단 스위치도 켜지 않는다
+    driver.result = PlaceResult(PlaceStatus.ACCEPTED, broker_order_id="12", broker_org_no="06010")
+    other = run(service.submit(DAY, "000660", Side.BUY, 5, OrderType.LIMIT, 100_000))
+    driver.book = [BrokerOrder("11", "005930", Side.BUY, 10, 10, 59_900.0), BrokerOrder("12", "000660", Side.BUY, 5, 5, 99_000.0)]
+    driver.held = {"005930": 10, "000660": 5}
+    assert run(service.reconcile(DAY, final=True)) == []
+    run(service.on_report(ExecutionReport(ReportKind.FILL, "12", "000660", Side.BUY, 5, 99_000.0, at(DAY, 15, 30), "late")))
+    assert ledger.get(other.client_order_id).filled_qty == 5 and kill.reason() is None
+
+    # 반대로, 종료된 주문에 원장이 모르는 체결이 오면 켠다
+    run(service.on_report(ExecutionReport(ReportKind.FILL, "11", "005930", Side.BUY, 1, 59_900.0, at(DAY, 15, 30), "extra")))
+    assert kill.reason() is not None
+
+
+def test_two_processes_cannot_both_send_the_same_order(tmp_path):
+    """두 프로세스가 같은 주문을 동시에 '보냄'으로 바꾸려 하면 한쪽만 성공한다."""
+    from newslive.oms.types import EventType, InvalidTransition, OrderEvent, OrderRequest
+    a, b = Ledger(tmp_path / "l.db"), Ledger(tmp_path / "l.db")
+    req = OrderRequest("newscto-20261214-B-005930", "005930", Side.BUY, 10, OrderType.LIMIT, 60_000)
+    now = at(DAY, 15, 20, 10)
+    assert a.intent(req, DAY, now).state is OrderState.INTENT and b.intent(req, DAY, now).state is OrderState.INTENT
+    a.transition(req.client_order_id, OrderEvent(EventType.SEND), now)
+    with pytest.raises(InvalidTransition):
+        b.transition(req.client_order_id, OrderEvent(EventType.SEND), now)
+    assert [t["event"] for t in a.transitions(req.client_order_id)] == ["INTENT", "SEND"]
+
+
+def test_order_found_by_query_keeps_what_cancel_needs(tmp_path):
+    clock = FakeClock(at(DAY, 15, 20, 10))
+    ledger, _, driver, service = flaky_service(tmp_path, clock)
+    rec = run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000))       # 응답 없음 → UNKNOWN
+    driver.book = [BrokerOrder("729", "005930", Side.BUY, 10, 0, 0.0, org_no="06010")]
+    run(service.resolve_unknown(DAY))
+    rec = ledger.get(rec.client_order_id)
+    assert (rec.broker_order_id, rec.broker_org_no) == ("729", "06010")   # 조직번호가 없으면 부분 취소를 낼 수 없다
+
+
+def test_reconcile_rechecks_before_tripping_and_flags_unknown_holdings(tmp_path):
+    clock = FakeClock(at(DAY, 15, 20, 10))
+    ledger, kill, driver, service = flaky_service(tmp_path, clock)
+    driver.result = PlaceResult(PlaceStatus.ACCEPTED, broker_order_id="11", broker_org_no="06010")
+    rec = run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000))
+    run(service.on_report(ExecutionReport(ReportKind.FILL, "11", "005930", Side.BUY, 10, 59_900.0, at(DAY, 15, 30), "f1")))
+
+    # 조회가 통보보다 한 박자 늦다: 첫 조회에는 체결이 없고 두 번째 조회에는 있다
+    stale, fresh = [BrokerOrder("11", "005930", Side.BUY, 10, 0, 0.0)], [BrokerOrder("11", "005930", Side.BUY, 10, 10, 59_900.0)]
+    answers = iter([stale, fresh])
+
+    async def lagging(day):
+        return next(answers)
+
+    driver.orders, driver.held = lagging, {"005930": 10}
+    assert run(service.reconcile(DAY, final=True)) == [] and kill.reason() is None
+
+    # 오늘 주문한 종목을 브로커가 원장보다 많이 들고 있으면 원장이 모르는 체결이 있다는 뜻이다
+    async def settled(day):
+        return fresh
+
+    driver.orders, driver.held = settled, {"005930": 13}
+    assert any("브로커 보유 13주" in p for p in run(service.reconcile(DAY, final=True)))
+    assert kill.reason() is not None
+
+
+def test_sim_fill_rules_at_the_edges(env):
+    clock, ledger, _, driver, service, _ = env
+    # 한 호가 불리한 체결가가 한도 가격을 넘으면 체결되지 않는다(지정가보다 비싸게 사지 않는다)
+    rec = run(service.submit(DAY, "000100", Side.BUY, 60, OrderType.LIMIT, 10_000))
+    run(driver.settle_auction({"000100": (10_000, 1_000)}, at(DAY, 15, 30), expire_buys=True))
+    assert ledger.get(rec.client_order_id).filled_qty == 0
+
+    # 5,000원에서 한 호가 아래는 4,995원이다(5,000원 미만의 호가 단위는 5원)
+    buy = run(service.submit(DAY, "000200", Side.BUY, 100, OrderType.LIMIT, 5_100))
+    run(driver.settle_auction({"000200": (5_000, 1_000_000)}, at(DAY, 15, 30), expire_buys=True))
+    assert ledger.get(buy.client_order_id).filled_qty == 100
+    clock.set(at(NEXT, 8, 40, 5))
+    sell = run(service.submit(NEXT, "000200", Side.SELL, 100, OrderType.MARKET))
+    # 이미 매도를 걸어 둔 수량은 다시 팔 수 없다
+    assert run(driver.place(sell.request)).status is PlaceStatus.REJECTED
+    run(driver.settle_auction({"000200": (5_000, 1_000)}, at(NEXT, 9, 0), expire_buys=False))   # 내 주문이 거래량의 10%
+    assert ledger.get(sell.client_order_id).avg_price == 4_995
+
+
+def test_sim_orders_do_not_carry_over_to_the_next_day(env):
+    clock, ledger, _, driver, service, _ = env
+    run(service.submit(DAY, "005930", Side.BUY, 10, OrderType.LIMIT, 60_000))
+    run(driver.settle_auction({"005930": (59_500, 1_000_000)}, at(DAY, 15, 30), expire_buys=True))
+    clock.set(at(NEXT, 8, 40, 5))
+    sell = run(service.submit(NEXT, "005930", Side.SELL, 10, OrderType.MARKET))
+    run(driver.settle_auction({"005930": (60_000, 4)}, at(NEXT, 9, 0), expire_buys=False))   # 거래량이 4주뿐이라 4주만 체결
+    assert ledger.get(sell.client_order_id).filled_qty == 4
+
+    third = date(2026, 12, 16)
+    run(driver.settle_auction({"005930": (61_000, 1_000_000)}, at(third, 9, 0), expire_buys=False))
+    assert ledger.get(sell.client_order_id).filled_qty == 4            # 전날 남은 주문은 다음 날 체결되지 않는다
+    assert run(driver.positions()) == {"005930": 6} and ledger.positions() == {"005930": 6}

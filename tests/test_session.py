@@ -220,3 +220,221 @@ def test_journal_chain_detects_edit(tmp_path):
     body["plans"][0]["code"] = "900040"   # 지난 선정을 나중에 고친다
     path.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
     assert rt.journal.verify_chain() == [DAY.isoformat()]
+
+
+# ---- 주문이 살아 있는 동안의 재시작, 매도 실패, 기록 누락 ----
+
+def sells(rt, day=NEXT):
+    return [o for o in rt.ledger.orders(day) if o.side is Side.SELL]
+
+
+def shifted(script, day):
+    """같은 대본을 하루 뒤로 옮긴다(둘째 날의 종가 실행과 셋째 날의 시가 실행용)."""
+    out = copy.deepcopy(script)
+    out["day"], out["next_day"] = day.isoformat(), (day + timedelta(days=1)).isoformat()
+    return out
+
+
+def test_restart_after_partial_cancel_keeps_the_rest_of_the_order(tmp_path):
+    """참여율 상한으로 일부를 취소한 뒤 죽었다가 15:30 전에 다시 뜬다. 남은 120주는 체결되고 다음 날 팔려야 한다."""
+    rt = start(tmp_path, at(DAY, 14, 55))
+    real = rt.market.closes
+
+    async def die_at_pre_close(codes):
+        raise Crash
+
+    rt.market.closes = die_at_pre_close   # 15:28:30의 부분 취소까지 마치고 15:29:50에 죽는다
+    with pytest.raises(Crash):
+        run(run_close(rt, DAY))
+    assert (buys(rt)["900020"].state, buys(rt)["900020"].leaves) == (OrderState.ACCEPTED, 120)
+    rt.ledger.close()
+
+    rt = start(tmp_path, at(DAY, 15, 29, 52))
+    run(run_close(rt, DAY))
+    order = buys(rt)["900020"]
+    assert (order.state, order.filled_qty, order.canceled_qty) == (OrderState.FILLED, 120, 35)
+    assert rt.kill.reason() is None and rt.ledger.positions() == {"900010": 61, "900020": 120}
+    rt.ledger.close()
+
+    rt = start(tmp_path, at(NEXT, 8, 20))
+    run(run_open(rt, NEXT))
+    assert rt.ledger.positions() == {} and run(rt.driver.positions()) == {}
+
+
+def test_sell_with_no_response_is_checked_and_sent_again_before_the_open(tmp_path):
+    from newslive.oms.types import PlaceResult, PlaceStatus
+    run(run_close(start(tmp_path, at(DAY, 14, 55)), DAY))
+    rt = start(tmp_path, at(NEXT, 8, 20))
+    real, calls = rt.driver.place, []
+
+    async def lossy(req):
+        calls.append(req.code)
+        if calls.count(req.code) == 1 and req.code == "900010":
+            return PlaceResult(PlaceStatus.TIMEOUT, message="응답 없음")   # 요청이 브로커에 닿지 않았다
+        return await real(req)
+
+    rt.driver.place = lossy
+    out = run(run_open(rt, NEXT))
+    assert calls.count("900010") == 2 and rt.ledger.positions() == {} and out["unsold"] == {}
+    assert all(o.state is OrderState.FILLED for o in sells(rt))
+    assert len(run(rt.driver.orders(NEXT))) == 2   # 브로커에는 종목당 주문이 하나씩만 있다
+
+
+def test_sell_that_reached_the_broker_is_not_sent_twice(tmp_path):
+    run(run_close(start(tmp_path, at(DAY, 14, 55)), DAY))
+    rt = start(tmp_path, at(NEXT, 8, 20))
+    real = rt.driver.place
+    from newslive.oms.types import PlaceResult, PlaceStatus
+
+    async def answer_lost(req):
+        await real(req)   # 접수는 됐는데 응답을 받지 못했다
+        return PlaceResult(PlaceStatus.TIMEOUT, message="응답 없음")
+
+    rt.driver.place = answer_lost
+    run(run_open(rt, NEXT))
+    assert len(run(rt.driver.orders(NEXT))) == 2 and rt.ledger.positions() == {}
+
+
+def test_rejected_sell_is_retried_when_open_is_run_again(tmp_path):
+    from newslive.oms.types import PlaceResult, PlaceStatus
+    run(run_close(start(tmp_path, at(DAY, 14, 55)), DAY))
+    rt = start(tmp_path, at(NEXT, 8, 20))
+
+    async def refuse(req):
+        return PlaceResult(PlaceStatus.REJECTED, code="X", message="일시 장애")
+
+    rt.driver.place = refuse
+    out = run(run_open(rt, NEXT, replace_times(give_up=(8, 45))))
+    assert out["unsold"] == {"900010": 61, "900020": 120} and any("거부" in n for n in out["sell_notes"])
+    assert rt.journal.read(DAY, "result")["pnl_net"] is None   # 팔지 못했으면 손익은 0이 아니라 '없음'
+    rt.ledger.close()
+
+    rt = start(tmp_path, at(NEXT, 8, 50))   # 08:50에 사람이 다시 실행한다
+    out = run(run_open(rt, NEXT))
+    assert rt.ledger.positions() == {} and out["unsold"] == {}
+    states = sorted((o.client_order_id[-8:], o.state.value) for o in sells(rt))
+    assert states == [("900010-2", "FILLED"), ("900020-2", "FILLED"), ("S-900010", "REJECTED"), ("S-900020", "REJECTED")]
+    assert rt.journal.read(DAY, "result")["pnl_net"] is not None
+
+
+def replace_times(give_up):
+    from datetime import time
+
+    from newslive.session.open import OpenTimes
+    return OpenTimes(first_check=time(*give_up), give_up=time(*give_up))
+
+
+def test_open_restarted_after_the_fills_still_records_them(tmp_path):
+    run(run_close(start(tmp_path, at(DAY, 14, 55)), DAY))
+    rt = start(tmp_path, at(NEXT, 8, 20))
+    real = rt.journal.write_result
+
+    def die(day, payload):
+        raise Crash
+
+    rt.journal.write_result = die   # 체결은 원장에 들어갔고, 기록을 쓰기 직전에 죽는다
+    with pytest.raises(Crash):
+        run(run_open(rt, NEXT))
+    assert rt.ledger.positions() == {} and "sells" not in rt.journal.read(DAY, "result")
+    rt.ledger.close()
+
+    rt = start(tmp_path, at(NEXT, 9, 2))
+    run(run_open(rt, NEXT))
+    r = rt.journal.read(DAY, "result")
+    assert {x["code"]: x["qty"] for x in r["sells"]} == {"900010": 61, "900020": 120}
+    assert r["pnl_net"] == sum(x["pnl_net"] for x in r["sells"]) and r["paper_ret_bp"] is not None
+    assert len(run(rt.driver.orders(NEXT))) == 2
+
+
+def test_sells_spread_over_two_days_are_all_kept(tmp_path):
+    script = copy.deepcopy(SCRIPT)
+    script["quotes"]["900020"]["open"] = None   # 둘째 날에는 시가가 정해지지 않는다
+    run(run_close(start(tmp_path, at(DAY, 14, 55), script), DAY))
+    run(run_open(start(tmp_path, at(NEXT, 8, 20), script), NEXT))
+    first = Journal_read(tmp_path, DAY)
+    assert {x["code"]: x["qty"] for x in first["sells"]} == {"900010": 61, "900020": 0}
+
+    third = NEXT + timedelta(days=1)
+    rt = start(tmp_path, at(third, 8, 20), shifted(SCRIPT, NEXT))   # 셋째 날에는 시가가 정해진다
+    run(run_open(rt, third))
+    r = rt.journal.read(DAY, "result")
+    rows = [(x["code"], x["sell_date"], x["qty"]) for x in r["sells"]]
+    assert rows == [("900010", NEXT.isoformat(), 61), ("900020", NEXT.isoformat(), 0), ("900020", third.isoformat(), 120)]
+    assert r["pnl_net"] == sum(x["pnl_net"] for x in r["sells"] if x["pnl_net"] is not None)
+    assert r["pnl_net"] != [x["pnl_net"] for x in r["sells"]][-1]   # 둘째 날에 판 종목의 손익이 지워지지 않았다
+    assert rt.ledger.positions() == {}
+
+
+def Journal_read(root, day):
+    return json.loads((root / "journal" / day.isoformat() / "result.json").read_text(encoding="utf-8"))
+
+
+def test_partial_fill_at_the_open_does_not_oversell_the_next_day(tmp_path):
+    script = copy.deepcopy(SCRIPT)
+    script["quotes"]["900010"]["open_expected_qty"] = 30   # 시가 단일가 거래량이 30주뿐이다
+    run(run_close(start(tmp_path, at(DAY, 14, 55), script), DAY))
+    rt = start(tmp_path, at(NEXT, 8, 20), script)
+    out = run(run_open(rt, NEXT))
+    assert rt.ledger.positions() == {"900010": 31} and any("30주만" in n for n in out["sell_notes"])
+    assert [o.state for o in sells(rt) if o.code == "900010"] == [OrderState.CANCELED]   # 남은 주문은 거둔다
+    rt.ledger.close()
+
+    third = NEXT + timedelta(days=1)
+    rt = start(tmp_path, at(third, 8, 20), shifted(SCRIPT, NEXT))
+    run(run_open(rt, third))
+    assert rt.ledger.positions() == {} and run(rt.driver.positions()) == {}   # 31주만 팔렸다. 음수 보유가 생기지 않는다
+    assert sum(o.filled_qty for o in rt.ledger.orders(NEXT) + rt.ledger.orders(third) if o.code == "900010") == 61
+
+
+def test_close_restarted_after_the_auction_does_not_invent_a_volume(tmp_path):
+    rt = start(tmp_path, at(DAY, 14, 55))
+
+    async def die(code):
+        raise Crash
+
+    rt.market.auction = die
+    with pytest.raises(Crash):
+        run(run_close(rt, DAY))
+    rt.ledger.close()
+
+    rt = start(tmp_path, at(DAY, 15, 30, 20))   # 단일가가 끝난 뒤에 다시 뜬다. 단일가 직전의 누적 거래량을 알 길이 없다
+    run(run_close(rt, DAY))
+    r = rt.journal.read(DAY, "result")
+    assert r["auction_volume_known"] is False and all(b["auction_volume"] is None and b["participation"] is None for b in r["buys"])
+    assert buys(rt)["900010"].filled_qty == 61   # 그래도 체결은 반영된다(거래량 0으로 보고 전부 미체결 처리하지 않는다)
+
+
+def test_no_buy_when_too_many_quotes_are_missing(tmp_path):
+    script = copy.deepcopy(SCRIPT)
+    del script["quotes"]["900050"]   # 점수가 가장 높은 종목의 시세가 오지 않는다
+    rt = start(tmp_path, at(DAY, 14, 55), script)
+    run(run_close(rt, DAY))
+    d = rt.journal.read(DAY, "decision")
+    assert d["quotes_missing"] == ["900050"] and any("시세를 받지 못한" in r for r in d["no_trade_reasons"]) and buys(rt) == {}
+
+
+def test_paper_return_is_not_built_from_a_later_open(tmp_path):
+    run(run_close(start(tmp_path, at(DAY, 14, 55)), DAY))
+    # 둘째 날 아침 실행을 건너뛰고 셋째 날에 처음 실행한다
+    third = NEXT + timedelta(days=1)
+    rt = start(tmp_path, at(third, 8, 20), shifted(SCRIPT, NEXT))
+    run(run_open(rt, third))
+    r = rt.journal.read(DAY, "result")
+    assert rt.ledger.positions() == {}                                   # 보유분은 판다
+    assert r["paper_ret_bp"] is None and "paper_note" in r               # 이틀 뒤 시가로 '하룻밤 수익률'을 만들지 않는다
+
+
+def test_chain_flags_unreadable_and_misplaced_records(tmp_path):
+    script = copy.deepcopy(SCRIPT)
+    run(run_close(start(tmp_path, at(DAY, 14, 55), script), DAY))
+    rt = start(tmp_path, at(NEXT, 14, 55), shifted(SCRIPT, NEXT))
+    run(run_open(start(tmp_path, at(NEXT, 8, 20), script), NEXT))
+    run(run_close(rt, NEXT))
+    assert rt.journal.verify_chain() == []
+
+    moved = rt.journal.dir / "2026-12-01"
+    (rt.journal.dir / DAY.isoformat()).rename(moved)                     # 폴더 이름만 바꿔 날짜를 속인다
+    assert "2026-12-01" in rt.journal.verify_chain()
+    moved.rename(rt.journal.dir / DAY.isoformat())
+    (rt.journal.dir / NEXT.isoformat() / "decision.json").write_text("{", encoding="utf-8")   # 깨진 파일
+    assert rt.journal.verify_chain() == [NEXT.isoformat()]

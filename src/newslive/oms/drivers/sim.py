@@ -2,9 +2,10 @@
 
 주문을 밖으로 보내지 않고, 실제 단일가(종가·시가)와 그 거래량이 정해진 뒤에 체결을 계산한다.
 체결 가정은 백테스트의 체결 제약과 같다.
-- 매수 지정가는 단일가가 한도 가격 이하일 때만 체결된다.
 - 내 체결 금액이 단일가 거래대금의 일정 비율(5%)을 넘으면 한 호가 불리하게 체결된다고 본다.
+- 매수 지정가는 그렇게 정한 체결가가 한도 가격 이하일 때만 체결된다.
 - 단일가 거래량보다 많이는 체결되지 않는다.
+- 단일가에서 체결되지 않은 주문은 그날의 다음 단일가로 넘어가지 않는다(접속매매는 흉내 내지 않는다).
 상태를 파일에 남기므로 오후에 산 것을 다음 날 아침 실행이 이어받는다.
 """
 from __future__ import annotations
@@ -60,10 +61,13 @@ class SimDriver:
         tmp.replace(self._path)   # 쓰다가 죽어도 이전 파일이 깨지지 않게
 
     async def place(self, req: OrderRequest) -> PlaceResult:
-        if req.side is Side.SELL and self._positions.get(req.code, 0) < req.qty:
-            return PlaceResult(PlaceStatus.REJECTED, code="SIM", message="보유 수량 부족")
+        today = self._clock.now().date().isoformat()
+        # 이미 걸어 둔 매도 주문의 남은 수량은 다시 팔 수 없다(증권사의 매도 가능 수량과 같은 규칙)
+        on_offer = sum(o.leaves for o in self._orders if o.code == req.code and o.side == Side.SELL.value and o.day == today)
+        if req.side is Side.SELL and self._positions.get(req.code, 0) - on_offer < req.qty:
+            return PlaceResult(PlaceStatus.REJECTED, code="SIM", message="매도 가능 수량 부족")
         self._seq += 1
-        order = _SimOrder(f"S{self._seq:07d}", self._clock.now().date().isoformat(), req.code, req.side.value, req.qty, req.order_type.value, req.limit_price)
+        order = _SimOrder(f"S{self._seq:07d}", today, req.code, req.side.value, req.qty, req.order_type.value, req.limit_price)
         self._orders.append(order)
         self._save()
         return PlaceResult(PlaceStatus.ACCEPTED, broker_order_id=order.broker_order_id, broker_org_no="SIM")
@@ -79,34 +83,47 @@ class SimDriver:
         return True
 
     async def settle_auction(self, prices: dict[str, tuple[float, int]], when: datetime, *, expire_buys: bool) -> None:
-        """단일가가 정해진 뒤 부른다. `prices`는 종목별 (단일가, 단일가 거래량)."""
-        for order in [o for o in self._orders if o.leaves > 0]:
+        """단일가가 정해진 뒤 부른다. `prices`는 종목별 (단일가, 단일가 거래량).
+
+        그날 낸 주문만 대상이다. 전날 남은 주문은 장이 끝나며 사라진 것으로 본다.
+        """
+        today, events = when.date().isoformat(), []
+        for order in [o for o in self._orders if o.leaves > 0 and o.day == today]:
             # 가격을 받지 못한 종목은 체결시키지 않는다. 매수라면 아래에서 소멸 처리되어 다음 단일가로 넘어가지 않는다
             price, volume = prices.get(order.code, (0.0, 0))
             buy = order.side == Side.BUY.value
-            crosses = order.order_type == OrderType.MARKET.value or (order.limit_price >= price if buy else order.limit_price <= price)
-            qty = min(order.leaves, int(volume)) if crosses and price > 0 else 0
-            if qty > 0:
-                adverse = qty * price > self._threshold * price * volume
-                fill = price + (tick_size(price) if adverse else 0) * (1 if buy else -1)
+            qty = min(order.leaves, int(volume)) if price > 0 else 0
+            adverse = qty * price > self._threshold * price * volume
+            # 한 호가 위는 그 가격의 호가 단위만큼, 한 호가 아래는 바로 아래 가격대의 호가 단위만큼 떨어져 있다
+            fill = price if not adverse else price + tick_size(price) if buy else price - tick_size(price - 1)
+            crosses = order.order_type == OrderType.MARKET.value or (order.limit_price >= fill if buy else order.limit_price <= fill)
+            if qty > 0 and crosses:
                 order.filled_qty += qty
                 order.fill_value += fill * qty
                 self._positions[order.code] = self._positions.get(order.code, 0) + (qty if buy else -qty)
-                await self._emit(order, ReportKind.FILL, qty, fill, when)
+                events.append(self._report(order, ReportKind.FILL, qty, fill, when))
             if expire_buys and buy and order.leaves > 0:
                 cut, order.canceled_qty = order.leaves, order.canceled_qty + order.leaves
-                await self._emit(order, ReportKind.CANCELED, cut, 0.0, when)
+                events.append(self._report(order, ReportKind.CANCELED, cut, 0.0, when))
         self._positions = {c: q for c, q in self._positions.items() if q}
+        # 내 상태를 먼저 디스크에 쓰고 통보한다. 통보를 받은 쪽이 원장에 쓴 뒤 내가 죽어도 둘이 어긋나지 않는다
         self._save()
+        for report in events:
+            if self._handler is not None:
+                await self._handler(report)
+
+    @staticmethod
+    def _report(order: _SimOrder, kind: ReportKind, qty: int, price: float, when: datetime) -> ExecutionReport:
+        exec_id = f"{order.broker_order_id}:{kind.value}:{order.filled_qty}:{order.canceled_qty}"
+        return ExecutionReport(kind, order.broker_order_id, order.code, Side(order.side), qty, price, when, exec_id)
 
     async def _emit(self, order: _SimOrder, kind: ReportKind, qty: int, price: float, when: datetime) -> None:
         if self._handler is not None:
-            exec_id = f"{order.broker_order_id}:{kind.value}:{order.filled_qty}:{order.canceled_qty}"
-            await self._handler(ExecutionReport(kind, order.broker_order_id, order.code, Side(order.side), qty, price, when, exec_id))
+            await self._handler(self._report(order, kind, qty, price, when))
 
     async def orders(self, day: date) -> list[BrokerOrder]:
         return [BrokerOrder(o.broker_order_id, o.code, Side(o.side), o.qty, o.filled_qty,
-                            o.fill_value / o.filled_qty if o.filled_qty else 0.0, o.canceled_qty > 0)
+                            o.fill_value / o.filled_qty if o.filled_qty else 0.0, o.canceled_qty, "SIM")
                 for o in self._orders if o.day == day.isoformat()]
 
     async def positions(self) -> dict[str, int]:

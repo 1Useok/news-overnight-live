@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS transitions (
     qty INTEGER NOT NULL, price REAL NOT NULL, from_state TEXT NOT NULL, to_state TEXT NOT NULL, note TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fills (
     exec_id TEXT PRIMARY KEY, client_order_id TEXT NOT NULL, ts TEXT NOT NULL, qty INTEGER NOT NULL, price REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS reports (
+    exec_id TEXT PRIMARY KEY, client_order_id TEXT NOT NULL, ts TEXT NOT NULL, event TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS orders_day ON orders(day);
 CREATE INDEX IF NOT EXISTS orders_broker ON orders(broker_order_id);
 """
@@ -137,32 +139,34 @@ class Ledger:
         return pnl + sum(v for _, v in held.values())
 
     # ---- 쓰기 ----
+    def _write(self):
+        """쓰기 트랜잭션. 읽고 판단하고 쓰는 과정을 한 덩어리로 묶어, 두 프로세스가 같은 주문을 동시에 바꾸지 못하게 한다."""
+        return _Tx(self._db)
+
     def intent(self, req: OrderRequest, day: date, now: datetime) -> OrderRecord:
         """주문 의도를 기록한다. 같은 식별자가 이미 있으면 새로 만들지 않고 있는 것을 돌려준다."""
-        existing = self.get(req.client_order_id)
-        if existing is not None:
-            return existing
         ts = now.isoformat()
-        self._db.execute(
-            "INSERT INTO orders (client_order_id, day, code, side, qty, order_type, limit_price, exchange, state, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (req.client_order_id, day.isoformat(), req.code, req.side.value, req.qty, req.order_type.value, req.limit_price,
-             req.exchange, OrderState.INTENT.value, ts, ts))
-        self._log(req.client_order_id, ts, "INTENT", req.qty, float(req.limit_price or 0), "", OrderState.INTENT.value, "")
+        with self._write():
+            if self.get(req.client_order_id) is None:
+                self._db.execute(
+                    "INSERT INTO orders (client_order_id, day, code, side, qty, order_type, limit_price, exchange, state, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (req.client_order_id, day.isoformat(), req.code, req.side.value, req.qty, req.order_type.value, req.limit_price,
+                     req.exchange, OrderState.INTENT.value, ts, ts))
+                self._log(req.client_order_id, ts, "INTENT", req.qty, float(req.limit_price or 0), "", OrderState.INTENT.value, "")
         return self.get(req.client_order_id)
 
     def transition(self, client_order_id: str, event: OrderEvent, now: datetime, *, price: float = 0.0, exec_id: str = "",
                    broker_order_id: str = "", broker_org_no: str = "", note: str = "") -> OrderRecord:
         """상태 기계에 이벤트를 넣고 결과를 기록한다. 허용되지 않는 전이면 예외가 나고 원장은 바뀌지 않는다."""
-        rec = self.get(client_order_id)
-        if rec is None:
-            raise KeyError(client_order_id)
-        if event.type is EventType.FILL and exec_id and self._db.execute("SELECT 1 FROM fills WHERE exec_id = ?", (exec_id,)).fetchone():
-            return rec   # 같은 체결 보고가 두 번 온 경우
-        new = state_machine.apply(rec.status, event)
         ts = now.isoformat()
-        with self._db:
-            self._db.execute("BEGIN")
+        with self._write():
+            rec = self.get(client_order_id)
+            if rec is None:
+                raise KeyError(client_order_id)
+            if exec_id and self._seen(exec_id):
+                return rec   # 같은 보고가 두 번 온 경우(체결이든 취소든 한 번만 반영한다)
+            new = state_machine.apply(rec.status, event)
             fill_value = rec.fill_value + (price * event.qty if event.type is EventType.FILL else 0.0)
             self._db.execute(
                 "UPDATE orders SET state = ?, filled_qty = ?, canceled_qty = ?, fill_value = ?, updated_at = ?,"
@@ -173,10 +177,33 @@ class Ledger:
             if event.type is EventType.FILL:
                 key = exec_id or f"{client_order_id}:{new.filled_qty}"
                 self._db.execute("INSERT INTO fills VALUES (?, ?, ?, ?, ?)", (key, client_order_id, ts, event.qty, price))
+            elif exec_id:
+                self._db.execute("INSERT INTO reports VALUES (?, ?, ?, ?)", (exec_id, client_order_id, ts, event.type.value))
             self._log(client_order_id, ts, event.type.value, event.qty, price, rec.state.value, new.state.value, note)
         return self.get(client_order_id)
+
+    def _seen(self, exec_id: str) -> bool:
+        return any(self._db.execute(f"SELECT 1 FROM {table} WHERE exec_id = ?", (exec_id,)).fetchone() for table in ("fills", "reports"))
+
+    def filled_by_query(self, client_order_id: str) -> bool:
+        """브로커 조회로 채운 체결이 있는 주문인지. 그런 주문에 뒤늦게 온 체결 통보는 이미 반영된 것일 수 있다."""
+        row = self._db.execute("SELECT 1 FROM fills WHERE client_order_id = ? AND exec_id LIKE 'recon:%'", (client_order_id,)).fetchone()
+        return row is not None
 
     def _log(self, cid: str, ts: str, event: str, qty: int, price: float, from_state: str, to_state: str, note: str) -> None:
         self._db.execute(
             "INSERT INTO transitions (client_order_id, ts, event, qty, price, from_state, to_state, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (cid, ts, event, qty, price, from_state, to_state, note))
+
+
+class _Tx:
+    """`BEGIN IMMEDIATE` ~ `COMMIT`. 시작할 때 쓰기 잠금을 잡으므로 다른 프로세스는 이 묶음이 끝난 뒤의 상태를 읽는다."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self._db = db
+
+    def __enter__(self) -> None:
+        self._db.execute("BEGIN IMMEDIATE")
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self._db.execute("ROLLBACK" if exc_type else "COMMIT")
