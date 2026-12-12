@@ -22,6 +22,7 @@ from newslive.oms.types import (BrokerOrder, EventType, ExecutionReport, Invalid
 log = logging.getLogger(__name__)
 E = EventType
 _WORKING = (OrderState.ACCEPTED, OrderState.PARTIAL)
+_OWN_CODES_DAYS = 14   # 이 기간에 주문한 종목의 계좌 보유분은 이 전략의 것으로 보고 원장과 맞춘다
 
 
 class OrderService:
@@ -74,22 +75,23 @@ class OrderService:
             return
         if report.kind is ReportKind.ACCEPTED and rec.state in (*_WORKING, OrderState.FILLED, OrderState.CANCELED):
             return   # 접수 통보가 체결·취소 통보보다 늦게 온 경우. 이미 접수 이후의 상태다
-        event = {
-            ReportKind.ACCEPTED: OrderEvent(E.ACK_ACCEPT),
-            ReportKind.REJECTED: OrderEvent(E.ACK_REJECT),
-            ReportKind.FILL: OrderEvent(E.FILL, report.qty),
-            ReportKind.CANCELED: OrderEvent(E.CANCEL_CONFIRMED, report.qty),
-        }[report.kind]
+        if report.kind is ReportKind.REJECTED and rec.state in _WORKING:
+            # 접수된 뒤에 온 거부 통보. 무엇이 거부됐는지(주문인지 취소 요청인지) 통보만으로는 확실하지 않으므로 조회에 맡긴다
+            log.warning("접수된 주문에 거부 통보가 옴 %s. 대조에서 확정한다", rec.client_order_id)
+            return
+        now = self._clock.now()
         try:
-            self.ledger.transition(rec.client_order_id, event, self._clock.now(), price=report.price, exec_id=report.exec_id)
+            if report.kind is ReportKind.FILL:
+                self.ledger.report(rec.client_order_id, OrderEvent(E.FILL, report.qty), now, price=report.price, exec_id=report.exec_id)
+            elif report.kind is ReportKind.CANCELED:
+                self.ledger.report(rec.client_order_id, OrderEvent(E.CANCEL_CONFIRMED, report.qty), now, exec_id=report.exec_id)
+            else:
+                event = OrderEvent(E.ACK_ACCEPT if report.kind is ReportKind.ACCEPTED else E.ACK_REJECT)
+                self.ledger.transition(rec.client_order_id, event, now)
         except InvalidTransition as exc:
-            if report.kind is ReportKind.FILL and self.ledger.filled_by_query(rec.client_order_id):
-                # 조회로 이미 채운 체결의 통보가 뒤늦게 왔다. 조회 결과가 기준이므로 넘긴다
-                log.warning("조회로 반영한 체결의 통보가 늦게 옴 %s: %s", rec.client_order_id, exc)
-                return
             # 원장이 아는 상태와 브로커의 보고가 맞지 않는다. 더 사지 않고 사람이 보게 한다
             log.error("체결 보고를 반영할 수 없음 %s: %s", rec.client_order_id, exc)
-            self._kill.activate(f"상태 불일치 {rec.client_order_id}: {exc}", self._clock.now())
+            self._kill.activate(f"상태 불일치 {rec.client_order_id}: {exc}", now)
 
     async def _replay_orphans(self, day: date) -> None:
         pending, self._orphans = self._orphans, []
@@ -123,8 +125,9 @@ class OrderService:
         claimed = {r.broker_order_id.lstrip("0") for r in self.ledger.orders(day) if r.broker_order_id}
         for rec in unknown:
             # 브로커는 내 식별자를 모른다. 하루에 같은 종목·방향 주문은 하나뿐이므로 종목·방향·수량으로 찾는다
+            # 한 주도 체결되지 않고 전부 취소·거부된 주문은 짝으로 삼지 않는다. 그런 주문이라면 다시 보내는 것이 맞다
             match = next((b for b in broker if b.code == rec.code and b.side is rec.side and b.qty == rec.qty
-                          and b.broker_order_id.lstrip("0") not in claimed), None)
+                          and not _dead(b) and b.broker_order_id.lstrip("0") not in claimed), None)
             now = self._clock.now()
             if match is None:
                 self.ledger.transition(rec.client_order_id, OrderEvent(E.NOT_FOUND), now, note="브로커 조회에 없음")
@@ -140,30 +143,35 @@ class OrderService:
         체결 통보는 실시간이지만 빠질 수 있다. 장이 끝난 뒤의 주문체결 조회를 최종 기준으로 삼아 빠진 체결과 취소를 채운다.
         `final=True`이면 그날 더는 체결될 수 없는 주문의 남은 수량을 소멸 처리한다.
 
-        조회와 통보는 서로 다른 경로라 순간적으로 어긋나 보일 수 있다(조회 직후에 통보가 먼저 반영되는 경우).
+        조회끼리도, 조회와 통보도 순간적으로 어긋나 보일 수 있다(잔고에는 반영됐는데 주문 조회에는 아직인 경우 등).
         어긋남이 보이면 잠깐 뒤에 한 번 더 맞춰 보고, 그래도 남으면 차단 스위치를 켠다.
+        소멸 처리는 되돌릴 수 없으므로 어긋남이 없을 때만 한다.
         """
-        problems = await self._reconcile_once(day, final)
+        problems = await self._reconcile_once(day, last=False)
         if problems:
             await self._clock.sleep_until(self._clock.now() + timedelta(seconds=2))
-            problems = await self._reconcile_once(day, final)
+            problems = await self._reconcile_once(day, last=True)
         if problems:
             self._kill.activate("대조 불일치: " + " / ".join(problems[:3]), self._clock.now())
+            return problems
+        if final:
+            for rec in self.ledger.orders(day):
+                if rec.state in _WORKING:
+                    self.ledger.transition(rec.client_order_id, OrderEvent(E.EXPIRE), self._clock.now(), note="장 종료")
         return problems
 
-    async def _reconcile_once(self, day: date, final: bool) -> list[str]:
+    async def _reconcile_once(self, day: date, *, last: bool) -> list[str]:
         await self.resolve_unknown(day)
         problems: list[str] = []
         broker: dict[str, BrokerOrder] = {b.broker_order_id.lstrip("0"): b for b in await self.driver.orders(day)}
         held = await self.driver.positions()
         # 여기부터 끝까지는 기다리는 지점이 없다. 원장을 읽고 고치는 사이에 통보가 끼어들지 못한다
-        mine, traded = set(), set()
+        mine: set[str] = set()
         for rec in self.ledger.orders(day):
             if not rec.broker_order_id:
                 continue
             key = rec.broker_order_id.lstrip("0")
             mine.add(key)
-            traded.add(rec.code)
             b = broker.get(key)
             if b is None:
                 problems.append(f"{rec.client_order_id}: 원장에는 있는데 브로커 조회에 없다")
@@ -178,27 +186,35 @@ class OrderService:
                         price = b.avg_price
                     if price <= 0:
                         problems.append(f"{rec.client_order_id}: 조회로 채운 체결 {missing}주의 체결가를 알 수 없다")
-                    rec = self.ledger.transition(rec.client_order_id, OrderEvent(E.FILL, missing), now, price=max(price, 0.0),
-                                                 exec_id=f"recon:{rec.client_order_id}:{b.filled_qty}", note="조회로 채운 체결")
+                        # 다시 확인할 기회가 남아 있으면 반영을 미룬다. 마지막에도 모르면 수량은 반영한다(보유분은 팔 수 있어야 한다).
+                        # 값은 주문의 한도 가격으로 적어 두고, 위의 문제로 차단 스위치가 켜져 사람이 고치게 된다
+                        price = float(rec.limit_price or 0) if last else 0.0
+                    if price > 0 or last:
+                        rec = self.ledger.transition(rec.client_order_id, OrderEvent(E.FILL, missing), now, price=price,
+                                                     exec_id=f"recon:{rec.client_order_id}:{b.filled_qty}", note="조회로 채운 체결")
                 elif b.filled_qty < rec.filled_qty:
                     problems.append(f"{rec.client_order_id}: 원장 체결 {rec.filled_qty} > 브로커 체결 {b.filled_qty}")
                 if rec.state in _WORKING and b.canceled_qty > rec.canceled_qty:
                     # 통보가 빠진 취소. 취소된 만큼만 줄인다. 일부만 취소된 주문은 나머지가 아직 체결될 수 있다
-                    rec = self.ledger.transition(rec.client_order_id, OrderEvent(E.CANCEL_CONFIRMED, b.canceled_qty - rec.canceled_qty),
-                                                 now, note="조회로 채운 취소")
-                if rec.state in _WORKING and final:
-                    self.ledger.transition(rec.client_order_id, OrderEvent(E.EXPIRE), now, note="장 종료")
+                    self.ledger.transition(rec.client_order_id, OrderEvent(E.CANCEL_CONFIRMED, b.canceled_qty - rec.canceled_qty),
+                                           now, note="조회로 채운 취소")
             except InvalidTransition as exc:
                 problems.append(f"{rec.client_order_id}: {exc}")
+        # 체결 없이 전부 취소·거부된 남의 주문은 보유분에 영향이 없으므로 문제로 보지 않는다
         problems += [f"브로커 주문 {b.broker_order_id}({b.code} {b.side.value} {b.qty}주)이 원장에 없다"
-                     for key, b in broker.items() if key not in mine]
+                     for key, b in broker.items() if key not in mine and not _dead(b)]
 
         ledger_held = self.ledger.positions()
         for code, qty in ledger_held.items():
             if held.get(code, 0) < qty:
                 problems.append(f"{code}: 원장 보유 {qty}주 > 브로커 보유 {held.get(code, 0)}주")
-        for code in sorted(traded):
-            # 오늘 주문한 종목을 브로커가 더 많이 들고 있다면 원장이 모르는 체결이 있다는 뜻이다
+        for code in sorted(self.ledger.codes_since(day - timedelta(days=_OWN_CODES_DAYS))):
+            # 최근에 주문한 종목을 브로커가 더 많이 들고 있다면 원장이 모르는 체결이 있다는 뜻이다.
+            # 오늘 주문한 종목만 보면, 어제 체결을 놓친 종목은 영영 드러나지 않는다
             if held.get(code, 0) > ledger_held.get(code, 0):
                 problems.append(f"{code}: 브로커 보유 {held.get(code, 0)}주 > 원장 보유 {ledger_held.get(code, 0)}주")
         return problems
+
+
+def _dead(b: BrokerOrder) -> bool:
+    return b.filled_qty == 0 and b.canceled_qty >= b.qty

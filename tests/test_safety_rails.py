@@ -51,3 +51,40 @@ def test_unreadable_kill_record_counts_as_on(tmp_path):
 
 def test_commit_without_paths_does_nothing(tmp_path):
     assert git_commit(tmp_path, [], "journal", push=True) is True   # 경로가 없으면 git을 부르지 않는다(폴더가 저장소가 아니어도 성공)
+
+
+def test_commit_takes_only_the_named_files(tmp_path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "test")
+    git("config", "commit.gpgsign", "false")
+    (tmp_path / "base.txt").write_text("0", encoding="utf-8")
+    git("add", "base.txt")
+    git("commit", "-q", "-m", "base")
+    (tmp_path / "record.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "unrelated.py").write_text("x = 1", encoding="utf-8")
+    git("add", "unrelated.py")   # 작업 중이던 다른 변경이 이미 올려져 있다
+    assert git_commit(tmp_path, [tmp_path / "record.json"], "journal", push=False) is True
+    assert git("show", "--name-only", "--format=", "HEAD").split() == ["record.json"]
+    assert "unrelated.py" in git("status", "--short")
+
+
+def test_a_second_run_exits_without_touching_the_ledger(tmp_path):
+    import asyncio
+    from dataclasses import replace
+
+    from newslive import cli
+    settings = replace(config.Settings(), root=tmp_path, mode="sim")
+    lock = ProcessLock(settings.state_dir / "sim" / "trade.lock")
+    assert lock.acquire()
+    try:
+        assert asyncio.run(cli._open(settings, False)) == cli.EXIT_BUSY
+        assert asyncio.run(cli._close(settings, False)) == cli.EXIT_BUSY
+        assert not (settings.state_dir / "sim" / "ledger.db").exists()
+    finally:
+        lock.release()

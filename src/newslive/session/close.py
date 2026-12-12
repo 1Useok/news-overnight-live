@@ -199,6 +199,23 @@ def load_private(rt: Runtime, name: str):
         return None
 
 
+async def _record_late_sells(rt: Runtime, day: date) -> None:
+    """오늘 낸 매도 주문의 체결을 산 날의 기록에 다시 반영한다. 달라진 것이 없으면 아무 일도 하지 않는다."""
+    buy_days = set()
+    for o in rt.ledger.orders(day):
+        if o.side is Side.SELL and (buy := rt.ledger.last_buy(o.code, day)) is not None:
+            buy_days.add(buy.day)
+    if not buy_days:
+        return
+    before = {d: rt.journal.read(d, "result") for d in buy_days}
+    _, touched = record_sells(rt, day)
+    changed = sorted(d for d in touched if rt.journal.read(d, "result") != before.get(d))
+    if changed:
+        rt.refresh()
+    for d in changed:
+        await rt.publish(d, ["result.json"], f"journal: {d.isoformat()} sells ({day.isoformat()})", push=False)
+
+
 async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) -> dict:
     s, clock, service = rt.settings, rt.clock, rt.service
     await service.recover(day)
@@ -206,13 +223,15 @@ async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) ->
     if tradable is False:
         log.info("%s: 휴장일", day)
         return {"skipped": "휴장일"}
-    if rt.ledger.orders(day):
-        await service.reconcile(day, final=False)   # 아침 매도가 장중에 뒤늦게 체결됐을 수 있다
-        _, touched = record_sells(rt, day)
-        if touched:
-            rt.refresh()
-        for d in sorted(touched):
-            await rt.publish(d, ["result.json"], f"journal: {d.isoformat()} sells ({day.isoformat()})", push=False)
+    # 아침 매도가 장중에 뒤늦게 체결됐을 수 있고, 계좌에 원장이 모르는 보유분이 있을 수도 있다. 사기 전에 맞춰 본다.
+    # 어긋나면 차단 스위치가 켜져 아래 판정에서 사지 않게 된다
+    try:
+        await service.reconcile(day, final=False)
+    except Exception as exc:
+        if rt.ledger.orders(day):
+            raise
+        log.warning("시작할 때 계좌를 대조하지 못했다: %s", exc)
+    await _record_late_sells(rt, day)
 
     decision = rt.journal.read(day, "decision") or await _decide(rt, day, times, tradable)
     plans = [] if decision["no_trade_reasons"] else [OrderPlan(p["code"], p["limit_price"], p["qty"]) for p in decision["plans"]]
@@ -231,7 +250,15 @@ async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) ->
 
     # 단일가 동안 예상 체결을 지켜보다가 한 번 참여율을 점검한다
     series, expected = await watch_auction(rt, [p.code for p in plans], rt.when(day, times.cap_check), times.auction_poll_s)
-    cuts: dict[str, int] = {}
+    try:
+        # 응답을 받지 못한 주문이 접수돼 있었다면 여기서 이어 붙인다. 그래야 아래 점검에서 빠지지 않는다.
+        # 조회에 없다고 나온 주문은 다시 보내지 않는다. 두 번 사는 것보다 못 사는 쪽이 싸다
+        await service.resolve_unknown(day)
+    except Exception as exc:
+        log.warning("주문 조회 실패: %s", exc)
+    # 줄인 내역은 파일에 남긴다. 줄인 뒤에 다시 실행돼도 기록에서 빠지지 않는다
+    cut_file = f"cuts_{day.isoformat()}.json"
+    cuts: dict[str, int] = load_private(rt, cut_file) or {}
     for p in plans:
         rec = rt.ledger.get(ids[p.code])
         if rec is None or rec.state not in _WORKING:
@@ -240,6 +267,7 @@ async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) ->
         target = cap_quantity(rec.leaves, expected_qty, s.sizing.participation_cap)
         if target < rec.leaves and await service.reduce(rec.client_order_id, target):
             cuts[p.code] = target
+            save_private(rt, cut_file, cuts)
             log.info("참여율 상한: %s 남은 수량 %d → %d (예상 체결 %s주)", p.code, rec.leaves, target, expected_qty)
 
     await clock.sleep_until(rt.when(day, times.pre_close))
@@ -259,8 +287,9 @@ async def run_close(rt: Runtime, day: date, times: CloseTimes = CloseTimes()) ->
 
     settle = getattr(rt.driver, "settle_auction", None)
     if settle is not None:
-        await settle(auction, clock.now(), expire_buys=True)
+        await settle(auction, clock.now(), side=Side.BUY, auction_at=rt.when(day, _AUCTION_END))
     problems = await service.reconcile(day, final=True)
+    await _record_late_sells(rt, day)   # 아침에 낸 매도가 이 실행 도중에 체결됐을 수 있다
     try:
         # 백테스트는 '내린 날'을 종가 기준으로 판정했고 운용은 15:19에 판정한다. 둘이 얼마나 다른지 보려고 종가 지수도 남긴다
         k = await rt.market.kospi()

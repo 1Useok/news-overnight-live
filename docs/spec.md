@@ -101,3 +101,4 @@ apply(status: OrderStatus, event: OrderEvent) -> OrderStatus
 - 일부 체결 뒤 남은 수량이 취소되면 `filled_qty > 0`인 CANCELED가 된다.
 - `qty`는 바뀌지 않는다. 참여 상한으로 수량을 줄이는 것은 부분 취소(CANCEL_CONFIRMED)로 표현한다.
 - 같은 체결 보고나 취소 보고가 두 번 오는 경우는 상태 기계 밖(원장의 `exec_id` 중복 검사)에서 걸러 낸다.
+- 같은 체결을 통보와 조회가 따로 알려 주는 경우도 상태 기계 밖에서 다룬다. 원장은 통보로 받은 누적 수량이 이미 반영된 누적 수량을 넘는 만큼만 FILL·CANCEL_CONFIRMED 이벤트로 만들어 넣는다.

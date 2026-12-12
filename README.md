@@ -5,7 +5,7 @@
 | | 전략 | 시스템 |
 |---|---|---|
 | 무엇 | 09:00~15:00 기사에 점수를 매겨 상위 3종목을 15:30 종가 단일가에 매수, 다음 거래일 09:00 시가 단일가에 매도 | 기사 수집 → 점수 → 선정 → 주문 → 체결 대조 → 기록을 사람 손 없이 매일 실행 |
-| 근거 | 2017~2026년 2,386거래일 백테스트. 체결 제약을 넣고 비용을 뺀 뒤 하루 평균 +12.5bp (t 6.5) | 시험 948개. 주문 중 재시작, 응답 유실, 중복·역순 통보, 동시 실행을 재현해 확인 |
+| 근거 | 2017~2026년 2,386거래일 백테스트. 체결 제약을 넣고 비용을 뺀 뒤 하루 평균 +12.5bp (t 6.5) | 시험 969개. 주문 중 재시작, 응답 유실, 중복·역순 통보, 동시 실행을 재현해 확인 |
 | 약한 곳 | 하루 수익이 호가 한 칸과 비슷한 크기라, 모든 거래가 한 호가씩 불리하게 체결되면 −7.7bp로 뒤집힌다 | 증권사 주문 경로는 모의 응답으로만 시험했다. 실제 운용 기록은 2026-12-14부터 쌓는다 |
 
 수익의 크기가 호가 한 칸과 비슷하다는 것이 이 저장소의 출발점입니다. 종목을 고르는 규칙만으로는 성과가 정해지지 않고 실제로 얼마에 얼마나 체결되는지가 결과를 가르므로, 규칙을 고정해 두고 체결을 측정하는 시스템을 만들었습니다.
@@ -134,7 +134,9 @@ stateDiagram-v2
 | 체결 통보가 빠지거나, 두 번 오거나, 순서가 바뀜 | 빠진 체결은 조회로 채우고, 같은 통보는 한 번만 반영 | `test_reconcile_fills_in_missed_reports_and_flags_mismatch`, `test_duplicate_cancel_report_is_applied_once`, `test_reports_out_of_order_do_not_trip_the_kill_switch` |
 | 같은 명령이 동시에 두 번 실행됨 | 운영체제 파일 잠금으로 하나만 진행. 원장도 한쪽의 전송만 받아들임 | `test_only_one_run_holds_the_lock`, `test_two_processes_cannot_both_send_the_same_order` |
 | 시세 조회 실패, PC 시계가 2초 넘게 어긋남, 시세가 많이 빠짐 | 그날은 사지 않고 사유를 기록 | `test_no_buy_when_in_doubt`, `test_no_buy_on_clock_skew`, `test_no_buy_when_too_many_quotes_are_missing` |
-| 원장과 브로커가 어긋남 | 잠깐 뒤 다시 확인하고, 그래도 어긋나면 차단 스위치를 켬(사람이 풀 때까지 신규 매수 정지) | `test_reconcile_rechecks_before_tripping_and_flags_unknown_holdings` |
+| 조회로 이미 반영한 체결·취소의 통보가 뒤늦게 옴 | 통보의 누적 수량이 원장을 넘는 만큼만 반영. 두 번 세지 않음 | `test_fill_report_arriving_after_the_query_counted_it_is_not_counted_again`, `test_cancel_report_arriving_after_the_query_counted_it_is_not_counted_again` |
+| 원장과 브로커가 어긋남 | 잠깐 뒤 다시 확인하고, 그래도 어긋나면 차단 스위치를 켬(사람이 풀 때까지 신규 매수 정지). 어긋난 채로는 주문을 소멸 처리하지 않음 | `test_final_reconcile_waits_for_the_broker_views_to_agree_before_expiring`, `test_final_reconcile_does_not_expire_an_order_it_cannot_explain` |
+| 어제 체결을 놓쳐 계좌에만 보유분이 있음 | 다음 실행의 첫 대조에서 드러나 차단 스위치를 켜고 종료 코드로 알림 | `test_holding_from_a_fill_missed_yesterday_is_flagged_today`, `test_holding_the_ledger_does_not_know_about_is_reported_at_the_open` |
 | 시가가 정해지지 않아 팔지 못함 | 미체결로 기록하고 다음 거래일에 다시 매도. 그동안 새로 사지 않음 | `test_delayed_open_and_unsold_position`, `test_sells_spread_over_two_days_are_all_kept` |
 | 지난 결정 기록을 나중에 고침 | 해시 사슬이 맞지 않아 `newslive status`가 알림 | `test_journal_chain_detects_edit` |
 
@@ -221,7 +223,7 @@ src/newslive/
   session/    종가 실행, 시가 실행
   report/     날짜별 기록, 해시 사슬, 요약
 research/     백테스트 집계 표(tables/)와 그림을 만드는 코드
-tests/        시험 948개(주문 경로, 하루 순서, 수집, KIS 어댑터, 명세 대조)
+tests/        시험 969개(주문 경로, 하루 순서, 수집, KIS 어댑터, 명세 대조)
 journal/      날짜별 운용 기록
 ```
 

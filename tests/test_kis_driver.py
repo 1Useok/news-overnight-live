@@ -521,3 +521,53 @@ def test_token_failure_is_not_a_broker_rejection() -> None:
             await drv.close()
 
     asyncio.run(run())
+
+
+def test_answers_that_are_not_a_broker_decision_are_not_recorded_as_rejections() -> None:
+    """거부로 굳히면 그 주문은 다시 낼 수 없다. 브로커가 주문을 보고 내린 판정일 때만 거부다."""
+    answers = {
+        # 접속 단계에서 돌려보낸 요청(만료된 토큰). 주문 시스템에 닿지 않았으므로 다시 보낼 수 있다
+        "expired": (httpx.Response(500, json={"rt_cd": "1", "msg_cd": "EGW00123", "msg1": "기간이 만료된 token 입니다."}), PlaceStatus.NOT_SENT),
+        # 판정 없이 HTTP 오류만 온 경우. 접수됐는지 알 수 없다
+        "gateway": (httpx.Response(502, text="Bad Gateway"), PlaceStatus.TIMEOUT),
+        # 성공이라는데 주문번호가 없다. 조회로 확인해야 한다
+        "no_number": (httpx.Response(200, json={"rt_cd": "0", "msg_cd": "APBK0013", "msg1": "ok", "output": {}}), PlaceStatus.TIMEOUT),
+    }
+    mode = ["expired"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth2/tokenP":
+            return _token_response()
+        return answers[mode[0]][0]
+
+    async def run() -> None:
+        drv, _ = _make_driver("demo", handler)
+        try:
+            for name, (_, expected) in answers.items():
+                mode[0] = name
+                res = await drv.place(OrderRequest("c1", "005930", Side.BUY, 10, OrderType.LIMIT, limit_price=70000))
+                assert res.status is expected, name
+        finally:
+            await drv.close()
+
+    asyncio.run(run())
+
+
+def test_child_row_with_fills_is_not_folded_away() -> None:
+    """원주문번호가 달렸어도 체결이 있는 행은 취소 주문이 아니다. 숨기지 않고 독립된 주문으로 남긴다."""
+    rows = [
+        {"odno": "0000100001", "orgn_odno": "", "pdno": "005930", "sll_buy_dvsn_cd": "02", "ord_qty": "155",
+         "tot_ccld_qty": "0", "avg_prvs": "0", "cncl_yn": "N", "cnc_cfrm_qty": "0", "ord_gno_brno": "91252"},
+        {"odno": "0000100009", "orgn_odno": "0000100001", "pdno": "005930", "sll_buy_dvsn_cd": "02", "ord_qty": "155",
+         "tot_ccld_qty": "155", "avg_prvs": "4200", "cncl_yn": "N", "cnc_cfrm_qty": "0", "ord_gno_brno": "91252"},
+    ]
+
+    async def run() -> None:
+        drv, _ = _make_driver("demo", _ccld_handler(rows))
+        try:
+            orders = await drv.orders(date(2026, 5, 1))
+            assert sorted((o.broker_order_id, o.filled_qty) for o in orders) == [("0000100001", 0), ("0000100009", 155)]
+        finally:
+            await drv.close()
+
+    asyncio.run(run())

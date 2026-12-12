@@ -29,6 +29,7 @@ from newslive.session.sells import _bp, record_sells
 log = logging.getLogger(__name__)
 _WORKING = (OrderState.ACCEPTED, OrderState.PARTIAL)
 _NOT_AT_BROKER = (OrderState.INTENT, OrderState.UNKNOWN)
+_AUCTION_AT = time(9, 0, 0)
 MAX_SELL_ORDERS_PER_DAY = 3   # 종목당. 거부된 매도를 같은 날 다시 낼 수 있는 횟수의 상한
 SEND_RETRIES = 5
 
@@ -85,9 +86,17 @@ async def run_open(rt: Runtime, day: date, times: OpenTimes = OpenTimes()) -> di
     if tradable is False:   # 확인하지 못한 경우에는 진행한다. 매도는 막지 않는다
         log.info("%s: 휴장일", day)
         return {"skipped": "휴장일"}
-    if rt.ledger.orders(day):
-        # 다시 실행된 경우. 앞선 실행이 낸 주문의 체결을 먼저 원장에 반영해야 남은 보유분이 맞다
-        await service.reconcile(day, final=False)
+    # 다시 실행된 경우에는 앞선 실행이 낸 주문의 체결을 먼저 원장에 반영해야 남은 보유분이 맞다.
+    # 처음 실행이어도 계좌를 본다. 어제 체결을 놓쳐 원장이 모르는 보유분이 있으면 여기서 드러난다
+    mismatch: list[str] = []
+    try:
+        mismatch = await service.reconcile(day, final=False)
+    except Exception as exc:   # 대조를 못 했다고 매도를 미루지는 않는다
+        if rt.ledger.orders(day):
+            raise
+        log.warning("시작할 때 계좌를 대조하지 못했다: %s", exc)
+    if mismatch:
+        log.error("계좌와 원장이 맞지 않는다: %s", mismatch)
 
     held = rt.ledger.positions()
     prev_day = rt.journal.latest_before(day)
@@ -102,7 +111,7 @@ async def run_open(rt: Runtime, day: date, times: OpenTimes = OpenTimes()) -> di
             rt.refresh()
             for d in sorted(touched):
                 await rt.publish(d, ["result.json"], f"journal: {d.isoformat()} open ({day.isoformat()})")
-        return {"skipped": "팔 것이 없다"}
+        return {"skipped": "팔 것이 없다", "account_mismatch": mismatch}
     codes = sorted(set(held) | set(paper_codes) | already)
 
     notes: list[str] = []
@@ -141,7 +150,7 @@ async def run_open(rt: Runtime, day: date, times: OpenTimes = OpenTimes()) -> di
             fresh[code] = (price, int(volume))
         opened.update(fresh)
         if settle is not None and fresh:
-            await settle(fresh, clock.now(), expire_buys=False)
+            await settle(fresh, clock.now(), side=Side.SELL, auction_at=rt.when(day, _AUCTION_AT))
         if len(opened) == len(codes) or clock.now() >= rt.when(day, times.give_up):
             break
         await clock.sleep_until(min(clock.now() + timedelta(seconds=times.retry_s), rt.when(day, times.give_up)))
@@ -169,7 +178,8 @@ async def run_open(rt: Runtime, day: date, times: OpenTimes = OpenTimes()) -> di
     unsold = rt.ledger.positions()
     if unsold:
         log.error("팔지 못한 보유분: %s", unsold)
-    out = {"sell_date": day.isoformat(), "sells": sells, "sell_notes": notes, "sell_reconcile_problems": problems, "unsold": unsold}
+    out = {"sell_date": day.isoformat(), "sells": sells, "sell_notes": notes, "sell_reconcile_problems": problems, "unsold": unsold,
+           "account_mismatch": mismatch}
     save_private(rt, f"auction_open_{day.isoformat()}.json", series)
 
     if prev_day and paper_codes:

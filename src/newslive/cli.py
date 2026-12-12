@@ -35,7 +35,7 @@ log = logging.getLogger("newslive")
 COLLECT_EVERY_MIN = 10
 COLLECT_UNTIL = time(14, 56)      # 마지막 수집(15:00:05)은 종가 실행이 한다
 MIN_RECORD_DAYS_FOR_LIVE = 20     # 실전 주문을 열기 전에 쌓여 있어야 하는 기록 일수(약 4주)
-EXIT_UNSOLD, EXIT_BUSY = 2, 3     # 팔지 못한 보유분이 남음 / 같은 원장을 쓰는 다른 실행이 진행 중
+EXIT_UNSOLD, EXIT_BUSY = 2, 3     # 팔지 못한 보유분이 남았거나 계좌와 원장이 다름 / 같은 원장을 쓰는 다른 실행이 진행 중
 
 
 def _logging(settings: Settings, name: str) -> None:
@@ -176,8 +176,8 @@ async def _open(settings: Settings, live: bool) -> int:
             result = await run_open(rt, day)
     finally:
         lock.release()
-    log.info("시가 실행 끝: %s", {k: v for k, v in result.items() if k in ("skipped", "sell_notes", "sell_reconcile_problems", "unsold")})
-    return EXIT_UNSOLD if result.get("unsold") else 0
+    log.info("시가 실행 끝: %s", {k: v for k, v in result.items() if k in ("skipped", "sell_notes", "sell_reconcile_problems", "unsold", "account_mismatch")})
+    return EXIT_UNSOLD if result.get("unsold") or result.get("account_mismatch") else 0
 
 
 def _collect(settings: Settings, once: bool) -> int:

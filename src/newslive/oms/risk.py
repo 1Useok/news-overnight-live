@@ -76,8 +76,9 @@ class PreTrade:
         if req.side is Side.SELL:
             if not lim.sell_from <= t <= lim.sell_until:
                 return f"매도 시간 창({lim.sell_from}~{lim.sell_until}) 밖"
-            held = self._ledger.positions().get(req.code, 0)
-            return None if req.qty <= held else f"매도 수량 {req.qty}이 보유 {held}보다 많다"
+            # 이미 내놓은 매도 주문의 남은 수량은 다시 팔 수 없다
+            free = self._ledger.positions().get(req.code, 0) - self._ledger.on_offer(req.code, day)
+            return None if req.qty <= free else f"매도 수량 {req.qty}이 팔 수 있는 수량 {free}보다 많다"
 
         if (reason := self._kill.reason()) is not None:
             return f"차단 스위치: {reason}"

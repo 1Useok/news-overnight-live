@@ -104,7 +104,7 @@ class Journal:
             try:
                 body = json.loads(path.read_text(encoding="utf-8"))
                 claimed = body.pop("hash")
-            except (ValueError, KeyError, AttributeError):
+            except (ValueError, KeyError, AttributeError, TypeError, OSError):
                 broken.append(path.parent.name)
                 continue
             if body.get("prev_hash", "") != prev or _digest(body) != claimed or body.get("date") != path.parent.name:

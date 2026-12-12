@@ -25,8 +25,10 @@ CREATE TABLE IF NOT EXISTS transitions (
     qty INTEGER NOT NULL, price REAL NOT NULL, from_state TEXT NOT NULL, to_state TEXT NOT NULL, note TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fills (
     exec_id TEXT PRIMARY KEY, client_order_id TEXT NOT NULL, ts TEXT NOT NULL, qty INTEGER NOT NULL, price REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS reports (
-    exec_id TEXT PRIMARY KEY, client_order_id TEXT NOT NULL, ts TEXT NOT NULL, event TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS stream (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, exec_id TEXT NOT NULL, client_order_id TEXT NOT NULL, ts TEXT NOT NULL,
+    event TEXT NOT NULL, qty INTEGER NOT NULL, applied INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS stream_exec ON stream(exec_id);
 CREATE INDEX IF NOT EXISTS orders_day ON orders(day);
 CREATE INDEX IF NOT EXISTS orders_broker ON orders(broker_order_id);
 """
@@ -114,6 +116,18 @@ class Ledger:
         rows = self._db.execute("SELECT * FROM transitions WHERE client_order_id = ? ORDER BY id", (client_order_id,))
         return [dict(r) for r in rows]
 
+    def codes_since(self, since: date) -> set[str]:
+        """`since` 이후에 주문을 낸 종목. 계좌에서 이 전략의 것으로 볼 보유분의 범위를 정하는 데 쓴다."""
+        rows = self._db.execute("SELECT DISTINCT code FROM orders WHERE day >= ?", (since.isoformat(),))
+        return {r["code"] for r in rows}
+
+    def on_offer(self, code: str, day: date) -> int:
+        """그날 이미 내놓은 매도 주문의 남은 수량. 보냈는지조차 모르는 주문도 내놓은 것으로 친다."""
+        row = self._db.execute(
+            "SELECT COALESCE(SUM(qty - filled_qty - canceled_qty), 0) AS n FROM orders WHERE code = ? AND day = ? AND side = 'SELL'"
+            " AND state IN ('SENT', 'UNKNOWN', 'ACCEPTED', 'PARTIAL')", (code, day.isoformat())).fetchone()
+        return row["n"]
+
     def positions(self) -> dict[str, int]:
         """이 전략이 체결시킨 수량의 누적(매수 - 매도). 계좌의 다른 보유분은 포함하지 않는다."""
         rows = self._db.execute(
@@ -165,30 +179,56 @@ class Ledger:
             if rec is None:
                 raise KeyError(client_order_id)
             if exec_id and self._seen(exec_id):
-                return rec   # 같은 보고가 두 번 온 경우(체결이든 취소든 한 번만 반영한다)
-            new = state_machine.apply(rec.status, event)
-            fill_value = rec.fill_value + (price * event.qty if event.type is EventType.FILL else 0.0)
-            self._db.execute(
-                "UPDATE orders SET state = ?, filled_qty = ?, canceled_qty = ?, fill_value = ?, updated_at = ?,"
-                " broker_order_id = CASE WHEN ? != '' THEN ? ELSE broker_order_id END,"
-                " broker_org_no = CASE WHEN ? != '' THEN ? ELSE broker_org_no END WHERE client_order_id = ?",
-                (new.state.value, new.filled_qty, new.canceled_qty, fill_value, ts, broker_order_id, broker_order_id,
-                 broker_org_no, broker_org_no, client_order_id))
-            if event.type is EventType.FILL:
-                key = exec_id or f"{client_order_id}:{new.filled_qty}"
-                self._db.execute("INSERT INTO fills VALUES (?, ?, ?, ?, ?)", (key, client_order_id, ts, event.qty, price))
-            elif exec_id:
-                self._db.execute("INSERT INTO reports VALUES (?, ?, ?, ?)", (exec_id, client_order_id, ts, event.type.value))
-            self._log(client_order_id, ts, event.type.value, event.qty, price, rec.state.value, new.state.value, note)
+                return rec   # 같은 기록을 두 번 넣지 않는다
+            self._apply(rec, event, ts, price, exec_id, broker_order_id, broker_org_no, note)
         return self.get(client_order_id)
 
-    def _seen(self, exec_id: str) -> bool:
-        return any(self._db.execute(f"SELECT 1 FROM {table} WHERE exec_id = ?", (exec_id,)).fetchone() for table in ("fills", "reports"))
+    def report(self, client_order_id: str, event: OrderEvent, now: datetime, *, price: float = 0.0, exec_id: str = "") -> OrderRecord:
+        """실시간 통보로 온 체결·취소를 반영한다.
 
-    def filled_by_query(self, client_order_id: str) -> bool:
-        """브로커 조회로 채운 체결이 있는 주문인지. 그런 주문에 뒤늦게 온 체결 통보는 이미 반영된 것일 수 있다."""
-        row = self._db.execute("SELECT 1 FROM fills WHERE client_order_id = ? AND exec_id LIKE 'recon:%'", (client_order_id,)).fetchone()
-        return row is not None
+        같은 체결을 통보와 조회가 따로 알려 준다. 어느 쪽이 먼저 올지는 정해져 있지 않다.
+        그래서 통보로 받은 누적 수량이 원장의 누적 수량(조회로 채운 것 포함)을 넘는 만큼만 새로 반영한다.
+        조회가 먼저 채운 체결의 통보가 뒤늦게 와도 두 번 세지 않는다.
+        """
+        ts, kind = now.isoformat(), event.type
+        if kind not in (EventType.FILL, EventType.CANCEL_CONFIRMED):
+            raise ValueError(kind)
+        with self._write():
+            rec = self.get(client_order_id)
+            if rec is None:
+                raise KeyError(client_order_id)
+            if exec_id and self._seen(exec_id):
+                return rec   # 같은 통보가 두 번 온 경우
+            streamed = self._db.execute("SELECT COALESCE(SUM(qty), 0) AS n FROM stream WHERE client_order_id = ? AND event = ?",
+                                        (client_order_id, kind.value)).fetchone()["n"]
+            known = rec.filled_qty if kind is EventType.FILL else rec.canceled_qty
+            fresh = max(streamed + event.qty - known, 0)
+            if fresh:
+                self._apply(rec, OrderEvent(kind, fresh), ts, price, exec_id, "", "",
+                            "" if fresh == event.qty else f"통보 {event.qty}주 중 {event.qty - fresh}주는 이미 반영돼 있었다")
+            else:
+                self._log(client_order_id, ts, kind.value, 0, price, rec.state.value, rec.state.value, f"통보 {event.qty}주는 이미 반영돼 있었다")
+            self._db.execute("INSERT INTO stream (exec_id, client_order_id, ts, event, qty, applied) VALUES (?, ?, ?, ?, ?, ?)",
+                             (exec_id, client_order_id, ts, kind.value, event.qty, fresh))
+        return self.get(client_order_id)
+
+    def _apply(self, rec: OrderRecord, event: OrderEvent, ts: str, price: float, exec_id: str, broker_order_id: str,
+               broker_org_no: str, note: str) -> None:
+        new = state_machine.apply(rec.status, event)
+        fill_value = rec.fill_value + (price * event.qty if event.type is EventType.FILL else 0.0)
+        self._db.execute(
+            "UPDATE orders SET state = ?, filled_qty = ?, canceled_qty = ?, fill_value = ?, updated_at = ?,"
+            " broker_order_id = CASE WHEN ? != '' THEN ? ELSE broker_order_id END,"
+            " broker_org_no = CASE WHEN ? != '' THEN ? ELSE broker_org_no END WHERE client_order_id = ?",
+            (new.state.value, new.filled_qty, new.canceled_qty, fill_value, ts, broker_order_id, broker_order_id,
+             broker_org_no, broker_org_no, rec.client_order_id))
+        if event.type is EventType.FILL:
+            key = exec_id or f"{rec.client_order_id}:{new.filled_qty}"
+            self._db.execute("INSERT INTO fills VALUES (?, ?, ?, ?, ?)", (key, rec.client_order_id, ts, event.qty, price))
+        self._log(rec.client_order_id, ts, event.type.value, event.qty, price, rec.state.value, new.state.value, note)
+
+    def _seen(self, exec_id: str) -> bool:
+        return any(self._db.execute(f"SELECT 1 FROM {table} WHERE exec_id = ?", (exec_id,)).fetchone() for table in ("fills", "stream"))
 
     def _log(self, cid: str, ts: str, event: str, qty: int, price: float, from_state: str, to_state: str, note: str) -> None:
         self._db.execute(

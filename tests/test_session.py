@@ -72,7 +72,7 @@ def test_full_cycle(tmp_path):
     assert len(index) == 2 and index[1].startswith(DAY.isoformat())
 
     # 같은 아침에 한 번 더 실행해도 다시 팔 것이 없다
-    assert run(run_open(start(tmp_path, at(NEXT, 9, 5)), NEXT)) == {"skipped": "팔 것이 없다"}
+    assert run(run_open(start(tmp_path, at(NEXT, 9, 5)), NEXT)) == {"skipped": "팔 것이 없다", "account_mismatch": []}
 
 
 class Crash(BaseException):
@@ -254,6 +254,8 @@ def test_restart_after_partial_cancel_keeps_the_rest_of_the_order(tmp_path):
     order = buys(rt)["900020"]
     assert (order.state, order.filled_qty, order.canceled_qty) == (OrderState.FILLED, 120, 35)
     assert rt.kill.reason() is None and rt.ledger.positions() == {"900010": 61, "900020": 120}
+    cut = {b["code"]: b["cut_to"] for b in rt.journal.read(DAY, "result")["buys"]}
+    assert cut == {"900010": None, "900020": 120, "900030": None}   # 줄인 것은 죽기 전의 실행이다. 그래도 기록에 남는다
     rt.ledger.close()
 
     rt = start(tmp_path, at(NEXT, 8, 20))
@@ -286,12 +288,16 @@ def test_sell_that_reached_the_broker_is_not_sent_twice(tmp_path):
     real = rt.driver.place
     from newslive.oms.types import PlaceResult, PlaceStatus
 
+    calls = []
+
     async def answer_lost(req):
+        calls.append(req.code)
         await real(req)   # 접수는 됐는데 응답을 받지 못했다
         return PlaceResult(PlaceStatus.TIMEOUT, message="응답 없음")
 
     rt.driver.place = answer_lost
     run(run_open(rt, NEXT))
+    assert sorted(calls) == ["900010", "900020"]   # 종목당 한 번만 보냈다
     assert len(run(rt.driver.orders(NEXT))) == 2 and rt.ledger.positions() == {}
 
 
@@ -379,6 +385,13 @@ def test_partial_fill_at_the_open_does_not_oversell_the_next_day(tmp_path):
     assert [o.state for o in sells(rt) if o.code == "900010"] == [OrderState.CANCELED]   # 남은 주문은 거둔다
     rt.ledger.close()
 
+    # 같은 날 다시 실행해도 이미 끝난 시가 단일가의 가격으로 더 팔리지는 않는다
+    rt = start(tmp_path, at(NEXT, 9, 15), script)
+    out = run(run_open(rt, NEXT))
+    assert rt.ledger.positions() == {"900010": 31} and out["unsold"] == {"900010": 31}
+    assert sum(o.filled_qty for o in sells(rt) if o.code == "900010") == 30
+    rt.ledger.close()
+
     third = NEXT + timedelta(days=1)
     rt = start(tmp_path, at(third, 8, 20), shifted(SCRIPT, NEXT))
     run(run_open(rt, third))
@@ -438,3 +451,144 @@ def test_chain_flags_unreadable_and_misplaced_records(tmp_path):
     moved.rename(rt.journal.dir / DAY.isoformat())
     (rt.journal.dir / NEXT.isoformat() / "decision.json").write_text("{", encoding="utf-8")   # 깨진 파일
     assert rt.journal.verify_chain() == [NEXT.isoformat()]
+
+
+# ---- 실행 도중에 들어오는 체결, 응답 없는 매수, 계좌에만 있는 보유분 ----
+
+def test_buy_whose_answer_was_lost_is_still_capped(tmp_path):
+    """접수는 됐는데 응답을 받지 못한 매수. 15:28:30 전에 조회로 이어 붙여야 참여율 점검에서 빠지지 않는다."""
+    from newslive.oms.types import PlaceResult, PlaceStatus
+    rt = start(tmp_path, at(DAY, 14, 55))
+    real = rt.driver.place
+
+    async def answer_lost(req):
+        res = await real(req)
+        return PlaceResult(PlaceStatus.TIMEOUT, message="응답 없음") if req.code == "900020" else res
+
+    rt.driver.place = answer_lost
+    run(run_close(rt, DAY))
+    order = buys(rt)["900020"]
+    assert (order.state, order.filled_qty, order.canceled_qty) == (OrderState.FILLED, 120, 35)
+    assert len(run(rt.driver.orders(DAY))) == 3 and rt.kill.reason() is None
+
+
+def test_open_that_died_with_a_sell_half_filled_is_closed_out_cleanly(tmp_path):
+    """시가 실행이 일부만 팔린 주문을 거두기 전에 죽었다. 그날 종가 실행은 그 주문을 체결시키지 않고, 판 만큼은 기록한다."""
+    script = copy.deepcopy(SCRIPT)
+    script["quotes"]["900010"]["open_expected_qty"] = 30
+    run(run_close(start(tmp_path, at(DAY, 14, 55), script), DAY))
+    rt = start(tmp_path, at(NEXT, 8, 20), script)
+
+    async def die(client_order_id, target):
+        raise Crash
+
+    rt.service.reduce = die
+    with pytest.raises(Crash):
+        run(run_open(rt, NEXT))
+    assert [(o.state, o.filled_qty) for o in sells(rt) if o.code == "900010"] == [(OrderState.PARTIAL, 30)]
+    rt.ledger.close()
+
+    rt = start(tmp_path, at(NEXT, 14, 55), shifted(script, NEXT))
+    run(run_close(rt, NEXT))
+    assert [(o.state, o.filled_qty) for o in sells(rt) if o.code == "900010"] == [(OrderState.CANCELED, 30)]
+    assert rt.ledger.positions() == {"900010": 31} and run(rt.driver.positions()) == {"900010": 31}
+    sold = {x["code"]: x["qty"] for x in rt.journal.read(DAY, "result")["sells"]}
+    assert sold == {"900010": 30, "900020": 120} and rt.kill.reason() is None
+    assert buys(rt, NEXT) == {}   # 팔지 못한 보유분이 있어 그날은 사지 않았다
+
+
+def test_sell_that_fills_during_the_close_run_reaches_the_record(tmp_path):
+    """아침에 낸 매도가 종가 실행이 도는 동안 체결됐다. 마지막 대조가 원장에 넣은 체결이 기록에도 들어가야 한다."""
+    from newslive.oms.types import ExecutionReport, ReportKind
+    script = copy.deepcopy(SCRIPT)
+    script["quotes"]["900010"]["open_expected_qty"] = 30
+    run(run_close(start(tmp_path, at(DAY, 14, 55), script), DAY))
+    rt = start(tmp_path, at(NEXT, 8, 20), script)
+
+    async def die(client_order_id, target):
+        raise Crash
+
+    rt.service.reduce = die   # 실제 증권사에서처럼 남은 31주의 주문이 살아 있는 채로 아침 실행이 끝난다
+    with pytest.raises(Crash):
+        run(run_open(rt, NEXT))
+    rt.ledger.close()
+
+    rt = start(tmp_path, at(NEXT, 14, 55), shifted(script, NEXT))
+    real = rt.market.closes
+
+    async def fills_meanwhile(codes):
+        order = next(o for o in rt.driver._orders if o.side == "SELL" and o.code == "900010")
+        order.filled_qty, order.fill_value = 61, order.fill_value + 31 * 9_000
+        rt.driver._positions.pop("900010")
+        rt.market.closes = real
+        await rt.service.on_report(ExecutionReport(ReportKind.FILL, order.broker_order_id, "900010", Side.SELL, 31, 9_000.0,
+                                                   rt.clock.now(), "late-fill"))
+        return await real(codes)
+
+    rt.market.closes = fills_meanwhile
+    run(run_close(rt, NEXT))
+    row = next(x for x in rt.journal.read(DAY, "result")["sells"] if x["code"] == "900010")
+    assert row["qty"] == 61 and row["pnl_net"] is not None and rt.ledger.positions() == {}
+
+
+def test_sells_missing_from_the_record_are_restored_on_the_next_run(tmp_path):
+    run(run_close(start(tmp_path, at(DAY, 14, 55)), DAY))
+    run(run_open(start(tmp_path, at(NEXT, 8, 20)), NEXT))
+    path = tmp_path / "journal" / DAY.isoformat() / "result.json"
+    body = json.loads(path.read_text(encoding="utf-8"))
+    sells_before = body.pop("sells")
+    path.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")   # 매도 내용이 기록에서 빠졌다
+
+    rt = start(tmp_path, at(NEXT, 9, 30))
+    assert run(run_open(rt, NEXT))["skipped"] == "팔 것이 없다"
+    restored = rt.journal.read(DAY, "result")["sells"]
+    assert [(x["code"], x["qty"], x["pnl_net"]) for x in restored] == [(x["code"], x["qty"], x["pnl_net"]) for x in sells_before]
+
+
+def test_close_restarted_after_the_auction_uses_the_volume_saved_before_it(tmp_path):
+    rt = start(tmp_path, at(DAY, 14, 55))
+    real, calls = rt.market.closes, []
+
+    async def die_on_second(codes):
+        calls.append(1)
+        if len(calls) == 2:
+            raise Crash   # 15:29:50의 값은 받아 적었고, 15:30:40의 조회에서 죽는다
+        return await real(codes)
+
+    rt.market.closes = die_on_second
+    with pytest.raises(Crash):
+        run(run_close(rt, DAY))
+    rt.ledger.close()
+
+    rt = start(tmp_path, at(DAY, 15, 31))
+    run(run_close(rt, DAY))
+    r = rt.journal.read(DAY, "result")
+    assert r["auction_volume_known"] is True and all(b["auction_volume"] is not None for b in r["buys"])
+    assert next(b for b in r["buys"] if b["code"] == "900010")["participation"] is not None
+
+
+def test_holding_the_ledger_does_not_know_about_is_reported_at_the_open(tmp_path):
+    """어제 체결을 놓쳐 계좌에만 있는 보유분. 팔 것은 팔되, 조용히 넘어가지 않는다."""
+    run(run_close(start(tmp_path, at(DAY, 14, 55)), DAY))
+    rt = start(tmp_path, at(NEXT, 8, 20))
+    rt.driver._positions["900030"] = 5   # 미체결로 끝난 줄 알았던 주문이 실제로는 5주 체결돼 있었다
+    out = run(run_open(rt, NEXT))
+    assert any("900030" in p and "브로커 보유 5주" in p for p in out["account_mismatch"]) and rt.kill.reason() is not None
+    assert rt.ledger.positions() == {} and out["unsold"] == {}   # 원장이 아는 보유분의 매도는 막지 않는다
+
+
+def test_buy_request_that_never_left_is_sent_once_more(tmp_path):
+    from newslive.oms.types import PlaceResult, PlaceStatus
+    rt = start(tmp_path, at(DAY, 14, 55))
+    real, calls = rt.driver.place, []
+
+    async def first_one_fails(req):
+        calls.append(req.code)
+        if calls.count(req.code) == 1 and req.code == "900010":
+            return PlaceResult(PlaceStatus.NOT_SENT, code="AUTH", message="토큰 발급 실패")
+        return await real(req)
+
+    rt.driver.place = first_one_fails
+    run(run_close(rt, DAY))
+    assert calls.count("900010") == 2 and buys(rt)["900010"].state is OrderState.FILLED
+    assert len(run(rt.driver.orders(DAY))) == 3

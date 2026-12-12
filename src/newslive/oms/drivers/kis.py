@@ -93,6 +93,10 @@ def _order_key(value: Any) -> str:
     return str(value or "").strip().lstrip("0")
 
 
+# 접속 단계의 오류: 유효하지 않은 토큰, 만료된 토큰, 초당 호출 수 초과
+_NOT_PROCESSED = frozenset({"EGW00121", "EGW00123", "EGW00201"})
+
+
 def _parse_broker_order(row: Mapping[str, Any]) -> BrokerOrder | None:
     """inquire-daily-ccld output1 행 1건을 BrokerOrder로 바꾼다."""
     odno = str(row.get("odno") or "").strip()
@@ -132,12 +136,15 @@ def _fold_cancel_orders(rows: list[Mapping[str, Any]]) -> list[BrokerOrder]:
     """취소 주문은 새 주문번호를 받고 원주문번호(orgn_odno)를 달고 조회된다. 이런 행은 독립된 주문이 아니다.
 
     목록에서 빼고, 그 취소 확인 수량을 원주문의 취소 수량에 반영한다(원주문 행에 이미 적혀 있으면 큰 쪽을 쓴다).
+    확인 수량이 비어 있는 취소 행은 반영하지 않는다. 취소를 덜 세면 장이 끝난 뒤의 소멸 처리에서 정리되지만,
+    확인되지 않은 취소를 세면 살아 있는 주문을 죽은 것으로 적게 된다.
     """
     parents: dict[str, BrokerOrder] = {}
     child_cancels: dict[str, int] = {}
     for row in rows:
         origin = _order_key(row.get("orgn_odno"))
-        if origin and origin != _order_key(row.get("odno")):
+        # 체결이 붙은 행은 취소 주문이 아니다(정정 주문 등). 독립된 주문으로 남겨 대조에서 드러나게 한다
+        if origin and origin != _order_key(row.get("odno")) and _to_int(row.get("tot_ccld_qty")) == 0:
             child_cancels[origin] = child_cancels.get(origin, 0) + _to_int(row.get("cnc_cfrm_qty"))
             continue
         parsed = _parse_broker_order(row)
@@ -211,6 +218,9 @@ class KisDriver:
             # 토큰을 못 받아 요청 자체가 나가지 않았다. 브로커의 판정이 아니므로 거부로 굳히지 않는다(다시 보낼 수 있다)
             return PlaceResult(status=PlaceStatus.NOT_SENT, code="AUTH", message=str(exc))
         except KisApiError as exc:
+            if exc.msg_cd in _NOT_PROCESSED:
+                # 접속 단계에서 돌려보낸 요청(토큰 만료, 호출 제한). 주문 시스템에 닿지 않았으므로 다시 보낼 수 있다
+                return PlaceResult(status=PlaceStatus.NOT_SENT, code=exc.msg_cd, message=exc.msg1)
             if not exc.rt_cd:
                 # 브로커의 판정(rt_cd) 없이 HTTP 오류만 온 경우. 게이트웨이 오류일 수 있어 접수 여부를 모른다
                 return PlaceResult(status=PlaceStatus.TIMEOUT, code=exc.msg_cd, message=exc.msg1)
