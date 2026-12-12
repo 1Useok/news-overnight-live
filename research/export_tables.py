@@ -57,6 +57,27 @@ def stats(r: pd.Series) -> dict:
             "pnl_10k_krw": r.sum() * e13.CAPITAL / 1e4, "win_rate": (r > 0).sum() / max((r != 0).sum(), 1), "idle_days": (r == 0).mean()}
 
 
+def limit_buffer(picks: pd.DataFrame) -> None:
+    """지정가 한도(15:19 가격 × (1 + 여유율))를 얼마로 잡느냐에 따라 놓치는 거래와 성과가 어떻게 달라지는가(2017~2025)."""
+    f = pd.read_parquet(STRAT / "panels" / "filter_features.parquet", columns=["date", "gicode", "prev_raw", "r_1519", "c0_raw"])
+    p = picks.merge(f, on=["date", "gicode"], how="inner")
+    p = p[(p["prev_raw"] > 0) & p["r_1519"].notna()]
+    drift = p["c0_raw"] / (p["prev_raw"] * (1 + p["r_1519"])) - 1      # 15:19 가격 대비 종가
+    net = p["ret_cto"] - (e13.BUY_FEE + e13.SELL_FEE)
+    days = picks["date"].nunique()
+    rows = [{"buffer": "없음(시장가)", "missed_share": 0.0, "mean_net_bp_filled": net.mean() * 1e4, "mean_net_bp_missed": np.nan,
+             "sum_net_bp_per_day": net.sum() / N / days * 1e4}]
+    for b in (0.005, 0.01, 0.02, 0.03, 0.05, 0.10):
+        miss = drift > b
+        rows.append({"buffer": f"{b:.1%}", "missed_share": miss.mean(), "mean_net_bp_filled": net[~miss].mean() * 1e4,
+                     "mean_net_bp_missed": net[miss].mean() * 1e4, "sum_net_bp_per_day": net[~miss].sum() / N / days * 1e4})
+    out = pd.DataFrame(rows).round(3)
+    out.to_csv(OUT / "limit_buffer.csv", index=False, encoding="utf-8")
+    q = drift.quantile([0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99]).mul(1e4).round(1)
+    q.rename("drift_bp").rename_axis("quantile").to_csv(OUT / "close_drift_quantiles.csv", encoding="utf-8")
+    print(out.to_string(index=False)); print(q.to_string())
+
+
 def main() -> None:
     OUT.mkdir(exist_ok=True)
     al, cal = e13.build()
@@ -100,6 +121,8 @@ def main() -> None:
     pd.DataFrame({"trades": g.size(), "mean_overnight_bp": g["ret_cto"].mean() * 1e4}).round(2).to_csv(OUT / "participation_bins.csv", encoding="utf-8")
     per_day = trades["ideal_3"].groupby("date").size().reindex(cal).fillna(0).astype(int)
     per_day.value_counts().sort_index().rename("days").rename_axis("names_per_day").to_csv(OUT / "names_per_day.csv", encoding="utf-8")
+
+    limit_buffer(trades[f"ideal_{len(TWO)}"])
 
     s = pd.DataFrame(rows)
     print(s[s["period"].isin(["2017~2025", "2026 1~7월", "2026 8~11월", "2026", "전체"]) & s["fill"].isin(["ideal", "design", "all_tick"])]
