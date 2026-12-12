@@ -579,3 +579,71 @@ def test_health_rules_history_ratio_fail_rate_zero_refs_and_blocked() -> None:
         assert h.outlets["헤럴드경제"].ok is False
         assert "refs=0" in h.outlets["헤럴드경제"].reason
         assert h.ok is False
+
+
+def _scope_handler(pages: dict[str, httpx.Response], seen: list[str]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen.append(url)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return pages.get(url, httpx.Response(404, text="not found"))
+
+    return handler
+
+
+def test_sync_skips_out_of_scope_and_off_site_articles_without_counting_them_as_failures() -> None:
+    day = date(2026, 12, 11)
+    now = datetime(2026, 12, 11, 15, 0, 5, tzinfo=KST)
+    body = "가상전자가 신규 설비 투자를 발표했다. " * 20
+    pages = {
+        "https://www.mk.co.kr/sitemap/latest-articles/": httpx.Response(200, content=_make_sitemap_xml("매일경제", [
+            ("https://www.mk.co.kr/news/stock/1", "2026-12-11T09:10:00+09:00", "정상 기사"),
+            ("https://www.mk.co.kr/news/english/2", "2026-12-11T09:20:00+09:00", "English edition"),
+            ("https://www.mk.co.kr/news/pick/3", "2026-12-11T09:30:00+09:00", "광고성 기사"),
+        ])),
+        "https://www.mk.co.kr/news/stock/1": httpx.Response(200, text=_mk_html(body)),
+        "https://biz.heraldcorp.com/sitemap/latest-articles": httpx.Response(200, content=_make_sitemap_xml("헤럴드경제", [
+            ("https://biz.heraldcorp.com/article/10", "2026-12-11T10:10:00+09:00", "정상 기사"),
+            ("https://biz.heraldcorp.com/article/11", "2026-12-11T10:20:00+09:00", "자매 매체 기사"),
+        ])),
+        "https://biz.heraldcorp.com/article/10": httpx.Response(200, text=_herald_html(body)),
+        # 자매 매체 사이트로 넘어가는 기사
+        "https://biz.heraldcorp.com/article/11": httpx.Response(301, headers={"location": "https://www.sister-site.example/article/11"}),
+        "https://www.sister-site.example/article/11": httpx.Response(200, text="<html><body><div id='view_content'>다른 사이트</div></body></html>"),
+    }
+    seen: list[str] = []
+    clock = FakeClock()
+    with httpx.Client(transport=httpx.MockTransport(_scope_handler(pages, seen)), follow_redirects=True) as raw, ArticleStore(":memory:") as store:
+        client = PoliteClient(raw, clock=clock, sleep=clock.sleep)
+        report = sync(store, client, now, day=day)
+        stats = store.fetch_stats(day, time(9, 0), time(15, 0))
+        check = health(store, day)
+        again = sync(store, client, now, day=day)
+
+    # 영문판과 광고성 기사는 목록에도 올리지 않고 요청하지도 않는다
+    assert not any("/english/" in u or "/pick/" in u for u in seen)
+    assert stats == {"매일경제": {"refs": 1, "fetched": 1, "failed": 0}, "헤럴드경제": {"refs": 1, "fetched": 1, "failed": 0}}
+    assert report.outlets["헤럴드경제"].failed == 0 and check.ok
+    # 대상 밖으로 표시한 기사는 다음 수집에서 다시 요청하지 않는다
+    assert again.outlets["헤럴드경제"].fetched == 0 and seen.count("https://biz.heraldcorp.com/article/11") == 1
+
+
+def test_sync_stops_at_time_budget_and_leaves_rest_pending() -> None:
+    day = date(2026, 12, 11)
+    now = datetime(2026, 12, 11, 15, 0, 5, tzinfo=KST)
+    body = "가상전자가 신규 설비 투자를 발표했다. " * 20
+    items = [(f"https://www.mk.co.kr/news/stock/{i}", f"2026-12-11T09:{10 + i}:00+09:00", f"기사 {i}") for i in range(5)]
+    early = [("https://www.mk.co.kr/news/stock/99", "2026-12-11T08:50:00+09:00", "장전 기사")]   # 목록이 장 시작 전까지 닿아 있다
+    pages = {"https://www.mk.co.kr/sitemap/latest-articles/": httpx.Response(200, content=_make_sitemap_xml("매일경제", early + items)),
+             **{url: httpx.Response(200, text=_mk_html(body)) for url, _, _ in items}}
+    seen: list[str] = []
+    clock = FakeClock()
+    with httpx.Client(transport=httpx.MockTransport(_scope_handler(pages, seen))) as raw, ArticleStore(":memory:") as store:
+        client = PoliteClient(raw, clock=clock, sleep=clock.sleep)
+        report = sync(store, client, now, day=day, outlets=["매일경제"], budget_s=0.0)
+        stats = store.fetch_stats(day, time(9, 0), time(15, 0))
+
+    # 시간이 없으면 본문을 받지 않고 돌아온다. 목록은 남아 있어 건전성 점검이 '미수집'으로 잡는다
+    assert report.outlets["매일경제"].fetched == 0 and "시간 제한" in report.outlets["매일경제"].error
+    assert stats["매일경제"] == {"refs": 5, "fetched": 0, "failed": 0}

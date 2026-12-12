@@ -84,8 +84,17 @@ def _sync_one_outlet(
     day: date,
     start: time,
     end: time,
+    deadline: float | None = None,
 ) -> OutletSyncReport:
     t0 = time_mod.monotonic()
+
+    def out_of_time() -> bool:
+        return deadline is not None and time_mod.monotonic() >= deadline
+
+    def off_site(resp) -> str | None:
+        """기사 주소가 다른 사이트로 넘어갔으면 그 사이트 이름. 자매 매체 기사는 수집 대상이 아니다."""
+        host = resp.url.host
+        return None if host == cfg.host else host
     window_start = datetime.combine(day, start, tzinfo=KST)
     window_end = datetime.combine(day, end, tzinfo=KST)
 
@@ -102,7 +111,7 @@ def _sync_one_outlet(
     for sm_url in cfg.sitemap_urls:
         try:
             resp = client.get(sm_url)
-            refs = parse_news_sitemap(resp.content, cfg.name)
+            refs = [r for r in parse_news_sitemap(resp.content, cfg.name) if cfg.in_scope(r.url)]
         except HostBlockedError as exc:
             blocked = True
             block_reason = exc.reason
@@ -123,7 +132,7 @@ def _sync_one_outlet(
     if not blocked and daily_url is not None and (earliest is None or earliest > window_start):
         try:
             resp = client.get(daily_url)
-            daily_refs = parse_news_sitemap(resp.content, cfg.name)
+            daily_refs = [r for r in parse_news_sitemap(resp.content, cfg.name) if cfg.in_scope(r.url)]
         except HostBlockedError as exc:
             blocked = True
             block_reason = exc.reason
@@ -152,8 +161,11 @@ def _sync_one_outlet(
             if plain_urls:
                 already_known = store.known_urls(plain_urls) | {r.url for r in all_refs}
                 for url in plain_urls:
-                    if url in already_known:
+                    if url in already_known or not cfg.in_scope(url):
                         continue
+                    if out_of_time():
+                        error_msg = error_msg or "시간 제한으로 일별 목록 확인을 중단"
+                        break
                     try:
                         art_resp = client.get(url)
                     except HostBlockedError as exc:
@@ -164,6 +176,8 @@ def _sync_one_outlet(
                     except FetchError:
                         continue
 
+                    if off_site(art_resp) is not None:
+                        continue
                     meta_title, meta_pub = extract_article_meta(art_resp.text, cfg.name)
                     if meta_pub is None:
                         continue
@@ -202,8 +216,15 @@ def _sync_one_outlet(
     # 3) 당일 [start, end] 구간의 미수집 기사 본문 수집
     if not blocked:
         for ref in store.pending(day, start, end, outlet=cfg.name):
+            if out_of_time():
+                # 남은 기사는 미수집으로 남는다. 그 비율이 크면 그날은 신호를 쓰지 않는다(건전성 점검)
+                error_msg = error_msg or "시간 제한으로 본문 수집을 중단"
+                break
             try:
                 art_resp = client.get(ref.url)
+                if (other := off_site(art_resp)) is not None:
+                    store.mark_skipped(ref.url, f"다른 사이트로 넘어감: {other}", now_kst)
+                    continue
                 clean_body = extract_body(art_resp.text, cfg.name)
             except HostBlockedError as exc:
                 blocked = True
@@ -254,10 +275,12 @@ def sync(
     start: time = time(9, 0),
     end: time = time(15, 0),
     outlets: Sequence[str] | None = None,
+    budget_s: float | None = None,
 ) -> SyncReport:
     """언론사별 사이트맵을 읽어 목록을 등록하고 당일 장중 기사 본문을 수집한다.
 
     한 언론사가 실패하거나 차단돼도 나머지 언론사 수집은 계속 진행한다.
+    `budget_s`를 주면 그 시간(초) 안에 끝낸다. 결정 시각 전에 반드시 돌아와야 하는 마지막 수집에 쓴다.
     """
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError(f"시간대 없는 now는 사용할 수 없음: {now!r}")
@@ -270,7 +293,8 @@ def sync(
     for outlet_name in target_outlets:
         cfg = get_outlet(outlet_name)
         reports[cfg.name] = _sync_one_outlet(
-            cfg, store, client, now_kst, target_day, start, end
+            cfg, store, client, now_kst, target_day, start, end,
+            deadline=None if budget_s is None else t0_total + budget_s,
         )
 
     return SyncReport(

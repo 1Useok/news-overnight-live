@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import time as time_mod
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -35,16 +36,20 @@ class SignalResult:
 
 class NewsSignal:
     def __init__(self, store: ArticleStore, client: PoliteClient, tagger: Tagger, model: FrozenNB,
-                 listed: Collection[str], *, lookback_days: int = 3, archive_dir: Path | None = None) -> None:
+                 listed: Collection[str], *, lookback_days: int = 3, archive_dir: Path | None = None,
+                 sync_budget_s: float = 420.0) -> None:
         self._store, self._client, self._tagger, self._model = store, client, tagger, model
         self._listed = set(listed)            # 오늘 상장된 종목("A" + 6자리)
         self._lookback, self._archive = lookback_days, archive_dir
+        self._budget = sync_budget_s          # 15:00:05에 시작해 15:07까지는 끝낸다. 점수 계산과 15:19 시세 조회가 뒤에 있다
 
     def collect(self, day: date, now: datetime) -> tuple[dict[str, dict[str, int]], list[str]]:
         """마지막 수집을 하고 그날 수집이 믿을 만한지 판정한다."""
-        report = sync(self._store, self._client, now, day=day)
-        if any(o.error for o in report.outlets.values()):
-            report = sync(self._store, self._client, now, day=day)   # 일시적 오류일 수 있으므로 한 번만 다시 한다
+        started = time_mod.monotonic()
+        report = sync(self._store, self._client, now, day=day, budget_s=self._budget)
+        left = self._budget - (time_mod.monotonic() - started)
+        if any(o.error for o in report.outlets.values()) and left > 30:
+            report = sync(self._store, self._client, now, day=day, budget_s=left)   # 일시적 오류일 수 있으므로 한 번만 다시 한다
         problems = [f"{name}: 마지막 수집 실패({o.error})" for name, o in report.outlets.items() if o.error]
 
         check = health(self._store, day)

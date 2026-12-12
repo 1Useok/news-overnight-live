@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date
 
@@ -45,6 +46,10 @@ class OutletConfig:
     extraction: ExtractionRules
     daily_sitemap_url_pattern: str | None = None  # latest 사이트맵이 당일 시작 시각에 못 미칠 때의 일별 보완 경로
     daily_sitemap_index_url: str | None = None
+    exclude_url_patterns: tuple[str, ...] = ()    # 목록에는 나오지만 수집 대상이 아닌 기사(영문판, 광고성 기사 등)
+
+    def in_scope(self, url: str) -> bool:
+        return not any(re.search(pattern, url) for pattern in self.exclude_url_patterns)
 
     def daily_sitemap_url(self, day: date) -> str | None:
         """지정한 날짜의 일별 사이트맵 URL을 돌려준다."""
@@ -60,6 +65,8 @@ OUTLETS: dict[str, OutletConfig] = {
         sitemap_urls=("https://www.mk.co.kr/sitemap/latest-articles/",),
         daily_sitemap_url_pattern="https://www.mk.co.kr/sitemap/daily-articles/{day:%Y%m%d}",
         daily_sitemap_index_url="https://www.mk.co.kr/sitemap/daily-articles/",
+        # 영문판(다른 사이트로 넘어간다)과 광고성 기사 묶음. 연구에 쓴 기사 자료에도 없는 종류다
+        exclude_url_patterns=(r"/news/english/", r"/news/pick/"),
         extraction=ExtractionRules(
             container_xpaths=(
                 ".//div[contains(concat(' ', normalize-space(@class), ' '), ' news_cnt_detail_wrap ')]",

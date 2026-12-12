@@ -142,7 +142,7 @@ class ArticleStore:
             WHERE r.published_at >= ?
               AND r.published_at < ?
               AND b.url IS NULL
-              AND r.fetch_status != 'FETCHED'
+              AND r.fetch_status NOT IN ('FETCHED', 'SKIPPED')
               AND r.attempts < ?
               {outlet_clause}
             ORDER BY r.published_at ASC, r.url ASC
@@ -219,6 +219,21 @@ class ArticleStore:
                   AND fetch_status != 'FETCHED'
                 """,
                 (error, at_iso, url),
+            )
+
+    def mark_skipped(self, url: str, reason: str, at: datetime) -> None:
+        """수집 대상이 아닌 기사로 표시한다. 다시 시도하지 않고, 실패로도 세지 않는다."""
+        with self._conn:
+            self._conn.execute(
+                """
+                UPDATE article_refs
+                SET fetch_status = 'SKIPPED',
+                    last_error = ?,
+                    last_attempt_at = ?
+                WHERE url = ?
+                  AND fetch_status != 'FETCHED'
+                """,
+                (reason, _to_kst_iso(at), url),
             )
 
     def articles(
@@ -314,7 +329,7 @@ class ArticleStore:
         stats: dict[str, dict[str, int]] = {}
         for row in rows:
             pub_dt = _from_iso(row["published_at"])
-            if not (win_start <= pub_dt <= win_end):
+            if not (win_start <= pub_dt <= win_end) or row["fetch_status"] == "SKIPPED":
                 continue
             bucket = stats.setdefault(row["outlet"], {"refs": 0, "fetched": 0, "failed": 0})
             bucket["refs"] += 1
