@@ -1,0 +1,39 @@
+# 키·계좌 (절대 올리지 않는다)
+.env
+.env.*
+!.env.example
+*.key
+KISAPI*.txt
+.tokens/
+.secrets/
+
+# 비공개 자료: 기사 원문, 시세 원자료, 별칭 사전, 학습된 모델
+private/
+state/
+*.parquet
+*.npz
+*.pkl
+*.joblib
+*.db
+*.sqlite
+*.xlsx
+*.zip
+*.gz
+
+# 수동 정지 파일
+KILL
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+.idea/
+.vscode/
+*.log
