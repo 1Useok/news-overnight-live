@@ -1,0 +1,82 @@
+{
+  "date": "2026-12-14",
+  "mode": "sim",
+  "closes": {
+    "229640": {
+      "close": 40600.0,
+      "auction_volume": 1911,
+      "ref_price": 40700.0
+    },
+    "104620": {
+      "close": 4355.0,
+      "auction_volume": 16022,
+      "ref_price": 4340.0
+    },
+    "066570": {
+      "close": 151600.0,
+      "auction_volume": 23933,
+      "ref_price": 151300.0
+    }
+  },
+  "auction_volume_known": true,
+  "kospi_close": {
+    "last": 5130.9,
+    "prev_close": 5064.32,
+    "down_day": false
+  },
+  "buys": [
+    {
+      "code": "229640",
+      "name": "LS에코에너지",
+      "ref_price": 40700.0,
+      "limit_price": 41950,
+      "qty": 15,
+      "state": "FILLED",
+      "filled_qty": 15,
+      "avg_price": 40600.0,
+      "close": 40600.0,
+      "auction_volume": 1911,
+      "expected_qty_at_check": 1711,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0078
+    },
+    {
+      "code": "104620",
+      "name": "노랑풍선",
+      "ref_price": 4340.0,
+      "limit_price": 4475,
+      "qty": 148,
+      "state": "FILLED",
+      "filled_qty": 148,
+      "avg_price": 4355.0,
+      "close": 4355.0,
+      "auction_volume": 16022,
+      "expected_qty_at_check": 13142,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0092
+    },
+    {
+      "code": "066570",
+      "name": "LG전자",
+      "ref_price": 151300.0,
+      "limit_price": 155900,
+      "qty": 4,
+      "state": "FILLED",
+      "filled_qty": 4,
+      "avg_price": 151600.0,
+      "close": 151600.0,
+      "auction_volume": 23933,
+      "expected_qty_at_check": 18743,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0002
+    }
+  ],
+  "buy_value": 1859940,
+  "reconcile_problems": []
+}
