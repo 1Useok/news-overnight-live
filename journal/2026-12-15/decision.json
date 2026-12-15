@@ -1,0 +1,500 @@
+{
+  "date": "2026-12-15",
+  "mode": "sim",
+  "decided_at": "2026-12-15T15:19:35.501140+09:00",
+  "clock_skew_s": 1.019,
+  "model_sha256": "7fdc86cc7879859c66c6769461def13e8f829680ca18ad3dee605185de2dd4aa",
+  "params": {
+    "selection": {
+      "r_min": 0.03,
+      "r_max": 0.1,
+      "limit_up_r": 0.294,
+      "big_cap": 1000000000000.0,
+      "top_n": 3,
+      "quote_max_age_s": 30.0
+    },
+    "sizing": {
+      "capital": 2000000,
+      "slots": 3,
+      "limit_buffer": 0.03,
+      "participation_cap": 0.1
+    }
+  },
+  "collection": {
+    "articles": 506,
+    "outlets": {
+      "매일경제": {
+        "refs": 222,
+        "fetched": 222,
+        "failed": 0
+      },
+      "헤럴드경제": {
+        "refs": 284,
+        "fetched": 284,
+        "failed": 0
+      }
+    }
+  },
+  "funnel": {
+    "articles": 506,
+    "single_firm": 71,
+    "after_dedup": 70,
+    "price_reaction": 6,
+    "firms": 49,
+    "firms_scored": 46
+  },
+  "firms_scored": 46,
+  "quotes_missing": [],
+  "kospi": {
+    "last": 4995.32,
+    "prev_close": 5131.24,
+    "down_day": true
+  },
+  "candidates": [
+    {
+      "code": "000270",
+      "name": "기아",
+      "score": 0.33769580721855164,
+      "n_articles": 2,
+      "ret": -0.014084507042253502,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "000660",
+      "name": "SK하이닉스",
+      "score": 0.30426332851250965,
+      "n_articles": 3,
+      "ret": -0.035264483627204024,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "000720",
+      "name": "현대건설",
+      "score": 0.2258691837390264,
+      "n_articles": 3,
+      "ret": -0.04239401496259354,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "000880",
+      "name": "한화",
+      "score": 0.29555532336235046,
+      "n_articles": 1,
+      "ret": -0.03056768558951961,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "0013V0",
+      "name": "삼진식품",
+      "score": 0.6079423427581787,
+      "n_articles": 1,
+      "ret": -0.015503875968992276,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "002320",
+      "name": "한진",
+      "score": 0.23788043856620789,
+      "n_articles": 1,
+      "ret": -0.009732360097323589,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "003490",
+      "name": "대한항공",
+      "score": 0.12308362871408463,
+      "n_articles": 1,
+      "ret": -0.07598784194528874,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "003850",
+      "name": "보령",
+      "score": 0.07280725985765457,
+      "n_articles": 1,
+      "ret": -0.007683863885839748,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "004020",
+      "name": "현대제철",
+      "score": 0.6857999563217163,
+      "n_articles": 1,
+      "ret": -0.006611570247933907,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "004170",
+      "name": "신세계",
+      "score": 0.4841811954975128,
+      "n_articles": 3,
+      "ret": -0.04678362573099415,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "004310",
+      "name": "현대약품",
+      "score": 0.1145457923412323,
+      "n_articles": 1,
+      "ret": -0.016867469879518038,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "005380",
+      "name": "현대차",
+      "score": 0.057205889374017715,
+      "n_articles": 1,
+      "ret": -0.011070110701106972,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "005930",
+      "name": "삼성전자",
+      "score": 0.3138348509867986,
+      "n_articles": 4,
+      "ret": -0.023931623931623958,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "006400",
+      "name": "삼성SDI",
+      "score": 0.9537243843078613,
+      "n_articles": 1,
+      "ret": -0.021671826625387025,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "008770",
+      "name": "호텔신라",
+      "score": null,
+      "n_articles": 1,
+      "ret": null,
+      "reason": "NO_SCORE",
+      "rank": null
+    },
+    {
+      "code": "010130",
+      "name": "고려아연",
+      "score": 0.07808911303679149,
+      "n_articles": 3,
+      "ret": 0.016546018614270963,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "010140",
+      "name": "삼성중공업",
+      "score": 0.8507589101791382,
+      "n_articles": 1,
+      "ret": -0.010883482714468595,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "015760",
+      "name": "한국전력",
+      "score": 0.3839688301086426,
+      "n_articles": 1,
+      "ret": -0.017667844522968212,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "017670",
+      "name": "SK텔레콤",
+      "score": 0.10098774544894695,
+      "n_articles": 3,
+      "ret": -0.008241758241758212,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "022100",
+      "name": "포스코DX",
+      "score": 0.507914811372757,
+      "n_articles": 2,
+      "ret": 0.02249488752556239,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "025560",
+      "name": "미래산업",
+      "score": 0.6486904621124268,
+      "n_articles": 1,
+      "ret": -0.007547169811320753,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "028260",
+      "name": "삼성물산",
+      "score": 0.32555559277534485,
+      "n_articles": 1,
+      "ret": -0.03747870528109032,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "032640",
+      "name": "LG유플러스",
+      "score": 0.4619044214487076,
+      "n_articles": 2,
+      "ret": -0.0365296803652968,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "035720",
+      "name": "카카오",
+      "score": 0.4269825220108032,
+      "n_articles": 2,
+      "ret": -0.025117739403453743,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "039490",
+      "name": "키움증권",
+      "score": 0.19797329604625702,
+      "n_articles": 1,
+      "ret": -0.021739130434782594,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "047040",
+      "name": "대우건설",
+      "score": 0.1659201979637146,
+      "n_articles": 1,
+      "ret": -0.025000000000000022,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "053800",
+      "name": "안랩",
+      "score": null,
+      "n_articles": 1,
+      "ret": null,
+      "reason": "NO_SCORE",
+      "rank": null
+    },
+    {
+      "code": "066570",
+      "name": "LG전자",
+      "score": 0.6748746633529663,
+      "n_articles": 1,
+      "ret": -0.00527704485488123,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "067390",
+      "name": "아스트",
+      "score": 0.2382729947566986,
+      "n_articles": 1,
+      "ret": 0.013384321223709472,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "068270",
+      "name": "셀트리온",
+      "score": 0.7052150368690491,
+      "n_articles": 1,
+      "ret": -0.050772626931567366,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "069960",
+      "name": "현대백화점",
+      "score": 0.438581903775533,
+      "n_articles": 3,
+      "ret": -0.017305315203955507,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "089590",
+      "name": "제주항공",
+      "score": 0.430419921875,
+      "n_articles": 1,
+      "ret": -0.007540056550424112,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "095610",
+      "name": "테스",
+      "score": 0.4338315725326538,
+      "n_articles": 1,
+      "ret": 0.0,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "096530",
+      "name": "씨젠",
+      "score": 0.5998292565345764,
+      "n_articles": 1,
+      "ret": 0.0,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "097230",
+      "name": "HJ중공업",
+      "score": 0.9678239822387695,
+      "n_articles": 1,
+      "ret": 0.0174064403829417,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "097950",
+      "name": "CJ제일제당",
+      "score": 0.4853596091270447,
+      "n_articles": 1,
+      "ret": -0.01745108408249607,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "112040",
+      "name": "위메이드",
+      "score": 0.15190216898918152,
+      "n_articles": 1,
+      "ret": 0.02653190145293749,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "139130",
+      "name": "iM금융지주",
+      "score": 0.38089269399642944,
+      "n_articles": 1,
+      "ret": -0.053040103492884905,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "145170",
+      "name": "노브랜드",
+      "score": 0.3902754485607147,
+      "n_articles": 1,
+      "ret": -0.017751479289940808,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "189300",
+      "name": "인텔리안테크",
+      "score": null,
+      "n_articles": 1,
+      "ret": null,
+      "reason": "NO_SCORE",
+      "rank": null
+    },
+    {
+      "code": "195940",
+      "name": "HK이노엔",
+      "score": 0.7357144057750702,
+      "n_articles": 2,
+      "ret": -0.011467889908256867,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "229000",
+      "name": "젠큐릭스",
+      "score": 0.5607547163963318,
+      "n_articles": 1,
+      "ret": 0.0,
+      "reason": "HALTED",
+      "rank": null
+    },
+    {
+      "code": "246720",
+      "name": "아스타",
+      "score": 0.3178968280553818,
+      "n_articles": 2,
+      "ret": 0.0,
+      "reason": "HALTED",
+      "rank": null
+    },
+    {
+      "code": "272450",
+      "name": "진에어",
+      "score": 0.15353365242481232,
+      "n_articles": 1,
+      "ret": -0.0520291363163371,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "290650",
+      "name": "엘앤씨바이오",
+      "score": 0.6657513976097107,
+      "n_articles": 1,
+      "ret": -0.021126760563380254,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "294870",
+      "name": "IPARK현대산업개발",
+      "score": 0.49608078598976135,
+      "n_articles": 1,
+      "ret": -0.015968063872255467,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "323410",
+      "name": "카카오뱅크",
+      "score": 0.05180944874882698,
+      "n_articles": 1,
+      "ret": -0.051685393258426915,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "468530",
+      "name": "프로티나",
+      "score": 0.8480261564254761,
+      "n_articles": 1,
+      "ret": 0.012096774193548487,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "473980",
+      "name": "노머스",
+      "score": 0.6116506457328796,
+      "n_articles": 1,
+      "ret": 0.007698229407236301,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    }
+  ],
+  "plans": [],
+  "no_trade_reasons": [],
+  "prev_hash": "eeb0d4587d2c6001a2c4d8de071ed1ee14ab955cfe5e5ffb4ccf78d4d1c9a94a",
+  "hash": "006702e5dffdb11336899f0bcfc6e5f45eb249bef3aa8177b79d344cbe2cf6e1"
+}
