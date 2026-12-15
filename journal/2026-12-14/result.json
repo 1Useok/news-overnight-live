@@ -78,5 +78,81 @@
     }
   ],
   "buy_value": 1859940,
-  "reconcile_problems": []
+  "reconcile_problems": [],
+  "sell_date": "2026-12-15",
+  "sells": [
+    {
+      "code": "066570",
+      "name": "LG전자",
+      "buy_date": "2026-12-14",
+      "sell_date": "2026-12-15",
+      "order_qty": 4,
+      "qty": 4,
+      "state": "FILLED",
+      "buy_avg": 151600.0,
+      "sell_avg": 151300.0,
+      "open": 151300.0,
+      "open_volume": 2072,
+      "slippage_bp": 0.0,
+      "ret_gross_bp": -19.79,
+      "pnl_net": -2592
+    },
+    {
+      "code": "104620",
+      "name": "노랑풍선",
+      "buy_date": "2026-12-14",
+      "sell_date": "2026-12-15",
+      "order_qty": 148,
+      "qty": 148,
+      "state": "FILLED",
+      "buy_avg": 4355.0,
+      "sell_avg": 4355.0,
+      "open": 4355.0,
+      "open_volume": 8610,
+      "slippage_bp": 0.0,
+      "ret_gross_bp": 0.0,
+      "pnl_net": -1482
+    },
+    {
+      "code": "229640",
+      "name": "LS에코에너지",
+      "buy_date": "2026-12-14",
+      "sell_date": "2026-12-15",
+      "order_qty": 15,
+      "qty": 15,
+      "state": "FILLED",
+      "buy_avg": 40600.0,
+      "sell_avg": 41800.0,
+      "open": 41800.0,
+      "open_volume": 575,
+      "slippage_bp": 0.0,
+      "ret_gross_bp": 295.57,
+      "pnl_net": 16561
+    }
+  ],
+  "sell_value": 1876740,
+  "pnl_net": 12487,
+  "sell_notes": [],
+  "sell_reconcile_problems": [],
+  "paper": [
+    {
+      "code": "229640",
+      "close": 40600.0,
+      "open": 41800.0,
+      "ret_net_bp": 272.57
+    },
+    {
+      "code": "104620",
+      "close": 4355.0,
+      "open": 4355.0,
+      "ret_net_bp": -23.0
+    },
+    {
+      "code": "066570",
+      "close": 151600.0,
+      "open": 151300.0,
+      "ret_net_bp": -42.79
+    }
+  ],
+  "paper_ret_bp": 68.93
 }
