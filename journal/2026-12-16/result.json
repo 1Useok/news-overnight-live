@@ -16,5 +16,14 @@
   },
   "buys": [],
   "buy_value": 0,
-  "reconcile_problems": []
+  "reconcile_problems": [],
+  "paper": [
+    {
+      "code": "005830",
+      "close": 157500.0,
+      "open": 159000.0,
+      "ret_net_bp": 72.24
+    }
+  ],
+  "paper_ret_bp": 24.08
 }
