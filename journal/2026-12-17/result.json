@@ -1,0 +1,82 @@
+{
+  "date": "2026-12-17",
+  "mode": "sim",
+  "closes": {
+    "336060": {
+      "close": 3345.0,
+      "auction_volume": 817,
+      "ref_price": 3345.0
+    },
+    "286940": {
+      "close": 19950.0,
+      "auction_volume": 1534,
+      "ref_price": 19910.0
+    },
+    "066570": {
+      "close": 161500.0,
+      "auction_volume": 38834,
+      "ref_price": 161700.0
+    }
+  },
+  "auction_volume_known": true,
+  "kospi_close": {
+    "last": 5152.42,
+    "prev_close": 5039.6900000000005,
+    "down_day": false
+  },
+  "buys": [
+    {
+      "code": "336060",
+      "name": "웨이버스",
+      "ref_price": 3345.0,
+      "limit_price": 3450,
+      "qty": 193,
+      "state": "FILLED",
+      "filled_qty": 81,
+      "avg_price": 3350.0,
+      "close": 3345.0,
+      "auction_volume": 817,
+      "expected_qty_at_check": 815,
+      "cut_to": 81,
+      "missed_by_limit": false,
+      "slippage_bp": 14.95,
+      "participation": 0.0991
+    },
+    {
+      "code": "286940",
+      "name": "롯데이노베이트",
+      "ref_price": 19910.0,
+      "limit_price": 20550,
+      "qty": 32,
+      "state": "FILLED",
+      "filled_qty": 32,
+      "avg_price": 19950.0,
+      "close": 19950.0,
+      "auction_volume": 1534,
+      "expected_qty_at_check": 1521,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0209
+    },
+    {
+      "code": "066570",
+      "name": "LG전자",
+      "ref_price": 161700.0,
+      "limit_price": 166600,
+      "qty": 4,
+      "state": "FILLED",
+      "filled_qty": 4,
+      "avg_price": 161500.0,
+      "close": 161500.0,
+      "auction_volume": 38834,
+      "expected_qty_at_check": 32282,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0001
+    }
+  ],
+  "buy_value": 1555750,
+  "reconcile_problems": []
+}
