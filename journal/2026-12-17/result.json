@@ -78,5 +78,83 @@
     }
   ],
   "buy_value": 1555750,
-  "reconcile_problems": []
+  "reconcile_problems": [],
+  "sell_date": "2026-12-18",
+  "sells": [
+    {
+      "code": "066570",
+      "name": "LG전자",
+      "buy_date": "2026-12-17",
+      "sell_date": "2026-12-18",
+      "order_qty": 4,
+      "qty": 4,
+      "state": "FILLED",
+      "buy_avg": 161500.0,
+      "sell_avg": 161900.0,
+      "open": 161900.0,
+      "open_volume": 2676,
+      "slippage_bp": 0.0,
+      "ret_gross_bp": 24.77,
+      "pnl_net": 111
+    },
+    {
+      "code": "286940",
+      "name": "롯데이노베이트",
+      "buy_date": "2026-12-17",
+      "sell_date": "2026-12-18",
+      "order_qty": 32,
+      "qty": 32,
+      "state": "FILLED",
+      "buy_avg": 19950.0,
+      "sell_avg": 19940.0,
+      "open": 19950.0,
+      "open_volume": 54,
+      "slippage_bp": -5.01,
+      "ret_gross_bp": -5.01,
+      "pnl_net": -1788
+    },
+    {
+      "code": "336060",
+      "name": "웨이버스",
+      "buy_date": "2026-12-17",
+      "sell_date": "2026-12-18",
+      "order_qty": 81,
+      "qty": 2,
+      "state": "CANCELED",
+      "buy_avg": 3350.0,
+      "sell_avg": 3340.0,
+      "open": 3345.0,
+      "open_volume": 2,
+      "slippage_bp": -14.95,
+      "ret_gross_bp": -29.85,
+      "pnl_net": -35
+    }
+  ],
+  "sell_value": 1292360,
+  "pnl_net": -1712,
+  "sell_notes": [
+    "336060: 시가 단일가에서 81주 중 2주만 체결됐다"
+  ],
+  "sell_reconcile_problems": [],
+  "paper": [
+    {
+      "code": "336060",
+      "close": 3345.0,
+      "open": 3345.0,
+      "ret_net_bp": -23.0
+    },
+    {
+      "code": "286940",
+      "close": 19950.0,
+      "open": 19950.0,
+      "ret_net_bp": -23.0
+    },
+    {
+      "code": "066570",
+      "close": 161500.0,
+      "open": 161900.0,
+      "ret_net_bp": 1.77
+    }
+  ],
+  "paper_ret_bp": -14.74
 }
