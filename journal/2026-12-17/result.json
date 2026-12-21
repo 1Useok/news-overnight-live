@@ -79,7 +79,7 @@
   ],
   "buy_value": 1555750,
   "reconcile_problems": [],
-  "sell_date": "2026-12-18",
+  "sell_date": "2026-12-21",
   "sells": [
     {
       "code": "066570",
@@ -128,13 +128,27 @@
       "slippage_bp": -14.95,
       "ret_gross_bp": -29.85,
       "pnl_net": -35
+    },
+    {
+      "code": "336060",
+      "name": "웨이버스",
+      "buy_date": "2026-12-17",
+      "sell_date": "2026-12-21",
+      "order_qty": 79,
+      "qty": 79,
+      "state": "FILLED",
+      "buy_avg": 3350.0,
+      "sell_avg": 3390.0,
+      "open": 3395.0,
+      "open_volume": 316,
+      "slippage_bp": -14.73,
+      "ret_gross_bp": 119.4,
+      "pnl_net": 2545
     }
   ],
-  "sell_value": 1292360,
-  "pnl_net": -1712,
-  "sell_notes": [
-    "336060: 시가 단일가에서 81주 중 2주만 체결됐다"
-  ],
+  "sell_value": 1560170,
+  "pnl_net": 833,
+  "sell_notes": [],
   "sell_reconcile_problems": [],
   "paper": [
     {
