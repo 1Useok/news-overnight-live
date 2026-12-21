@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-21",
+  "mode": "sim",
+  "closes": {
+    "272210": {
+      "close": 71500.0,
+      "auction_volume": 61618,
+      "ref_price": 71500.0
+    },
+    "002020": {
+      "close": 20300.0,
+      "auction_volume": 950,
+      "ref_price": 20150.0
+    },
+    "012330": {
+      "close": 447000.0,
+      "auction_volume": 31675,
+      "ref_price": 446000.0
+    }
+  },
+  "auction_volume_known": true,
+  "kospi_close": {
+    "last": 5290.34,
+    "prev_close": 5150.4800000000005,
+    "down_day": false
+  },
+  "buys": [],
+  "buy_value": 0,
+  "reconcile_problems": []
+}
