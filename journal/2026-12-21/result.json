@@ -26,5 +26,26 @@
   },
   "buys": [],
   "buy_value": 0,
-  "reconcile_problems": []
+  "reconcile_problems": [],
+  "paper": [
+    {
+      "code": "272210",
+      "close": 71500.0,
+      "open": 71800.0,
+      "ret_net_bp": 18.96
+    },
+    {
+      "code": "002020",
+      "close": 20300.0,
+      "open": 20350.0,
+      "ret_net_bp": 1.63
+    },
+    {
+      "code": "012330",
+      "close": 447000.0,
+      "open": 449000.0,
+      "ret_net_bp": 21.74
+    }
+  ],
+  "paper_ret_bp": 14.11
 }
