@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-22",
+  "mode": "sim",
+  "closes": {},
+  "auction_volume_known": true,
+  "kospi_close": {
+    "last": 5172.43,
+    "prev_close": 5290.34,
+    "down_day": true
+  },
+  "buys": [],
+  "buy_value": 0,
+  "reconcile_problems": []
+}
