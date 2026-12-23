@@ -1,0 +1,82 @@
+{
+  "date": "2026-12-23",
+  "mode": "sim",
+  "closes": {
+    "097230": {
+      "close": 12690.0,
+      "auction_volume": 1952,
+      "ref_price": 12690.0
+    },
+    "000720": {
+      "close": 91400.0,
+      "auction_volume": 31633,
+      "ref_price": 91400.0
+    },
+    "005830": {
+      "close": 176400.0,
+      "auction_volume": 18713,
+      "ref_price": 175400.0
+    }
+  },
+  "auction_volume_known": true,
+  "kospi_close": {
+    "last": 5223.07,
+    "prev_close": 5173.41,
+    "down_day": false
+  },
+  "buys": [
+    {
+      "code": "097230",
+      "name": "HJ중공업",
+      "ref_price": 12690.0,
+      "limit_price": 13080,
+      "qty": 50,
+      "state": "FILLED",
+      "filled_qty": 50,
+      "avg_price": 12690.0,
+      "close": 12690.0,
+      "auction_volume": 1952,
+      "expected_qty_at_check": 1576,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0256
+    },
+    {
+      "code": "000720",
+      "name": "현대건설",
+      "ref_price": 91400.0,
+      "limit_price": 94200,
+      "qty": 7,
+      "state": "FILLED",
+      "filled_qty": 7,
+      "avg_price": 91400.0,
+      "close": 91400.0,
+      "auction_volume": 31633,
+      "expected_qty_at_check": 24446,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0002
+    },
+    {
+      "code": "005830",
+      "name": "DB손해보험",
+      "ref_price": 175400.0,
+      "limit_price": 180700,
+      "qty": 3,
+      "state": "FILLED",
+      "filled_qty": 3,
+      "avg_price": 176400.0,
+      "close": 176400.0,
+      "auction_volume": 18713,
+      "expected_qty_at_check": 9949,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0002
+    }
+  ],
+  "buy_value": 1803500,
+  "reconcile_problems": []
+}
