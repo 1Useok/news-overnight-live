@@ -78,5 +78,81 @@
     }
   ],
   "buy_value": 1803500,
-  "reconcile_problems": []
+  "reconcile_problems": [],
+  "sell_date": "2026-12-24",
+  "sells": [
+    {
+      "code": "000720",
+      "name": "현대건설",
+      "buy_date": "2026-12-23",
+      "sell_date": "2026-12-24",
+      "order_qty": 7,
+      "qty": 7,
+      "state": "FILLED",
+      "buy_avg": 91400.0,
+      "sell_avg": 91100.0,
+      "open": 91100.0,
+      "open_volume": 2169,
+      "slippage_bp": 0.0,
+      "ret_gross_bp": -32.82,
+      "pnl_net": -3567
+    },
+    {
+      "code": "005830",
+      "name": "DB손해보험",
+      "buy_date": "2026-12-23",
+      "sell_date": "2026-12-24",
+      "order_qty": 3,
+      "qty": 3,
+      "state": "FILLED",
+      "buy_avg": 176400.0,
+      "sell_avg": 178300.0,
+      "open": 178300.0,
+      "open_volume": 91,
+      "slippage_bp": 0.0,
+      "ret_gross_bp": 107.71,
+      "pnl_net": 4471
+    },
+    {
+      "code": "097230",
+      "name": "HJ중공업",
+      "buy_date": "2026-12-23",
+      "sell_date": "2026-12-24",
+      "order_qty": 50,
+      "qty": 50,
+      "state": "FILLED",
+      "buy_avg": 12690.0,
+      "sell_avg": 12680.0,
+      "open": 12690.0,
+      "open_volume": 997,
+      "slippage_bp": -7.88,
+      "ret_gross_bp": -7.88,
+      "pnl_net": -1958
+    }
+  ],
+  "sell_value": 1806600,
+  "pnl_net": -1054,
+  "sell_notes": [],
+  "sell_reconcile_problems": [],
+  "paper": [
+    {
+      "code": "097230",
+      "close": 12690.0,
+      "open": 12690.0,
+      "ret_net_bp": -23.0
+    },
+    {
+      "code": "000720",
+      "close": 91400.0,
+      "open": 91100.0,
+      "ret_net_bp": -55.82
+    },
+    {
+      "code": "005830",
+      "close": 176400.0,
+      "open": 178300.0,
+      "ret_net_bp": 84.71
+    }
+  ],
+  "paper_ret_bp": 1.96
 }
