@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-24",
+  "mode": "sim",
+  "closes": {
+    "005380": {
+      "close": 326500.0,
+      "auction_volume": 42712,
+      "ref_price": 327000.0
+    },
+    "002020": {
+      "close": 24550.0,
+      "auction_volume": 3679,
+      "ref_price": 24500.0
+    }
+  },
+  "auction_volume_known": true,
+  "kospi_close": {
+    "last": 5246.9,
+    "prev_close": 5223.44,
+    "down_day": false
+  },
+  "buys": [
+    {
+      "code": "005380",
+      "name": "현대차",
+      "ref_price": 327000.0,
+      "limit_price": 337000,
+      "qty": 1,
+      "state": "FILLED",
+      "filled_qty": 1,
+      "avg_price": 326500.0,
+      "close": 326500.0,
+      "auction_volume": 42712,
+      "expected_qty_at_check": 34661,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0
+    },
+    {
+      "code": "002020",
+      "name": "코오롱",
+      "ref_price": 24500.0,
+      "limit_price": 25250,
+      "qty": 26,
+      "state": "FILLED",
+      "filled_qty": 26,
+      "avg_price": 24550.0,
+      "close": 24550.0,
+      "auction_volume": 3679,
+      "expected_qty_at_check": 2959,
+      "cut_to": null,
+      "missed_by_limit": false,
+      "slippage_bp": 0.0,
+      "participation": 0.0071
+    }
+  ],
+  "buy_value": 964800,
+  "reconcile_problems": []
+}
