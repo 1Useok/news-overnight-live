@@ -1,0 +1,551 @@
+{
+  "date": "2026-12-24",
+  "mode": "sim",
+  "decided_at": "2026-12-24T15:19:37.973712+09:00",
+  "clock_skew_s": 1.127,
+  "model_sha256": "7fdc86cc7879859c66c6769461def13e8f829680ca18ad3dee605185de2dd4aa",
+  "params": {
+    "selection": {
+      "r_min": 0.03,
+      "r_max": 0.1,
+      "limit_up_r": 0.294,
+      "big_cap": 1000000000000.0,
+      "top_n": 3,
+      "quote_max_age_s": 30.0
+    },
+    "sizing": {
+      "capital": 2000000,
+      "slots": 3,
+      "limit_buffer": 0.03,
+      "participation_cap": 0.1
+    }
+  },
+  "collection": {
+    "articles": 444,
+    "outlets": {
+      "헤럴드경제": {
+        "refs": 238,
+        "fetched": 238,
+        "failed": 0
+      },
+      "매일경제": {
+        "refs": 206,
+        "fetched": 206,
+        "failed": 0
+      }
+    }
+  },
+  "funnel": {
+    "articles": 444,
+    "single_firm": 75,
+    "after_dedup": 75,
+    "price_reaction": 2,
+    "firms": 53,
+    "firms_scored": 52
+  },
+  "firms_scored": 52,
+  "quotes_missing": [],
+  "kospi": {
+    "last": 5261.4,
+    "prev_close": 5223.44,
+    "down_day": false
+  },
+  "candidates": [
+    {
+      "code": "005380",
+      "name": "현대차",
+      "score": 0.3444448709487915,
+      "n_articles": 2,
+      "ret": 0.033175355450236976,
+      "reason": "SELECTED",
+      "rank": 1
+    },
+    {
+      "code": "002020",
+      "name": "코오롱",
+      "score": 0.2498611956834793,
+      "n_articles": 1,
+      "ret": 0.09375,
+      "reason": "SELECTED",
+      "rank": 2
+    },
+    {
+      "code": "000150",
+      "name": "두산",
+      "score": 0.4847774803638458,
+      "n_articles": 1,
+      "ret": 0.006015037593984918,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "000240",
+      "name": "한국앤컴퍼니",
+      "score": 0.2731825610001882,
+      "n_articles": 3,
+      "ret": -0.014893617021276562,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "000270",
+      "name": "기아",
+      "score": null,
+      "n_articles": 1,
+      "ret": null,
+      "reason": "NO_SCORE",
+      "rank": null
+    },
+    {
+      "code": "000660",
+      "name": "SK하이닉스",
+      "score": 0.6292663415273031,
+      "n_articles": 3,
+      "ret": 0.003398470688190214,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "000880",
+      "name": "한화",
+      "score": 0.3488982816537221,
+      "n_articles": 3,
+      "ret": -0.008154943934760461,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "001750",
+      "name": "한양증권",
+      "score": 0.09867216646671295,
+      "n_articles": 1,
+      "ret": -0.006079027355623046,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "002320",
+      "name": "한진",
+      "score": 0.2531970366835594,
+      "n_articles": 2,
+      "ret": 0.007334963325183352,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "003230",
+      "name": "삼양식품",
+      "score": 0.3864421844482422,
+      "n_articles": 1,
+      "ret": -0.046572934973638014,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "004020",
+      "name": "현대제철",
+      "score": 0.5865515768527985,
+      "n_articles": 2,
+      "ret": -0.0015748031496063408,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "004170",
+      "name": "신세계",
+      "score": 0.12948939204216003,
+      "n_articles": 7,
+      "ret": -0.00520833333333337,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "004960",
+      "name": "한신공영",
+      "score": 0.4958879053592682,
+      "n_articles": 1,
+      "ret": 0.003215434083601254,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "005930",
+      "name": "삼성전자",
+      "score": 0.5499857664108276,
+      "n_articles": 1,
+      "ret": 0.02101769911504414,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "010130",
+      "name": "고려아연",
+      "score": 0.6370959132909775,
+      "n_articles": 2,
+      "ret": -0.0803738317757009,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "010140",
+      "name": "삼성중공업",
+      "score": 0.36471569538116455,
+      "n_articles": 1,
+      "ret": -0.014879107253564783,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "015760",
+      "name": "한국전력",
+      "score": 0.5680449903011322,
+      "n_articles": 2,
+      "ret": 0.007366482504604033,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "016880",
+      "name": "웅진",
+      "score": 0.17711268365383148,
+      "n_articles": 1,
+      "ret": -0.02352941176470591,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "017800",
+      "name": "현대엘리베이터",
+      "score": 0.766047477722168,
+      "n_articles": 1,
+      "ret": -0.012968299711815567,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "024110",
+      "name": "기업은행",
+      "score": 0.14331795275211334,
+      "n_articles": 1,
+      "ret": 0.006413682522715236,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "025320",
+      "name": "시노펙스",
+      "score": 0.9578376412391663,
+      "n_articles": 1,
+      "ret": -0.04216867469879515,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "025560",
+      "name": "미래산업",
+      "score": 0.6586002707481384,
+      "n_articles": 1,
+      "ret": -0.008503401360544172,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "028260",
+      "name": "삼성물산",
+      "score": 0.5053476095199585,
+      "n_articles": 1,
+      "ret": 0.01098901098901095,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "035720",
+      "name": "카카오",
+      "score": 0.21983660757541656,
+      "n_articles": 2,
+      "ret": 0.01140065146579805,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "040420",
+      "name": "정상제이엘에스",
+      "score": 0.2044052630662918,
+      "n_articles": 1,
+      "ret": 0.001721170395869276,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "043260",
+      "name": "성호전자",
+      "score": 0.4549929201602936,
+      "n_articles": 1,
+      "ret": -0.019867549668874163,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "045060",
+      "name": "오공",
+      "score": 0.6603327989578247,
+      "n_articles": 1,
+      "ret": 0.003070624360286489,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "054300",
+      "name": "팬스타엔터프라이즈",
+      "score": 0.4126366078853607,
+      "n_articles": 1,
+      "ret": -0.006729475100942128,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "060370",
+      "name": "LS마린솔루션",
+      "score": 0.5798589587211609,
+      "n_articles": 1,
+      "ret": -0.008438818565400852,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "064260",
+      "name": "다날",
+      "score": 0.8304307460784912,
+      "n_articles": 1,
+      "ret": -0.008674101610904539,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "067920",
+      "name": "이글루",
+      "score": 0.16684457659721375,
+      "n_articles": 1,
+      "ret": 0.1144781144781144,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "069620",
+      "name": "대웅제약",
+      "score": 0.4750908613204956,
+      "n_articles": 1,
+      "ret": -0.01195219123505975,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "069960",
+      "name": "현대백화점",
+      "score": 0.3888993561267853,
+      "n_articles": 1,
+      "ret": -0.003671970624234966,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "088350",
+      "name": "한화생명",
+      "score": 0.2503640949726105,
+      "n_articles": 1,
+      "ret": 0.022613065326633208,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "091810",
+      "name": "트리니티항공",
+      "score": 0.13774138689041138,
+      "n_articles": 1,
+      "ret": -0.010676156583629859,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "169330",
+      "name": "엠브레인",
+      "score": 0.13695409335196018,
+      "n_articles": 3,
+      "ret": 0.0016528925619834212,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "170900",
+      "name": "동아에스티",
+      "score": 0.5660404562950134,
+      "n_articles": 1,
+      "ret": -0.008219178082191747,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "203450",
+      "name": "유니온바이오메트릭스",
+      "score": 0.41216617822647095,
+      "n_articles": 1,
+      "ret": -0.008992805755395739,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "214450",
+      "name": "파마리서치",
+      "score": 0.6634295582771301,
+      "n_articles": 1,
+      "ret": -0.030501089324618702,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "214610",
+      "name": "롤링스톤",
+      "score": 0.4823210835456848,
+      "n_articles": 1,
+      "ret": 0.0,
+      "reason": "HALTED",
+      "rank": null
+    },
+    {
+      "code": "241770",
+      "name": "메카로",
+      "score": 0.44396039843559265,
+      "n_articles": 1,
+      "ret": 0.010438413361169019,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "246720",
+      "name": "아스타",
+      "score": 0.4163956642150879,
+      "n_articles": 1,
+      "ret": 0.0,
+      "reason": "HALTED",
+      "rank": null
+    },
+    {
+      "code": "267250",
+      "name": "HD현대",
+      "score": 0.26739931106567383,
+      "n_articles": 1,
+      "ret": 0.020274689339437435,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "270660",
+      "name": "에브리봇",
+      "score": 0.7584757208824158,
+      "n_articles": 1,
+      "ret": -0.004382120946538115,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "270870",
+      "name": "뉴트리",
+      "score": 0.16620568931102753,
+      "n_articles": 1,
+      "ret": 0.007751937984496138,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "280360",
+      "name": "롯데웰푸드",
+      "score": 0.10780176520347595,
+      "n_articles": 1,
+      "ret": -0.042857142857142816,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "286940",
+      "name": "롯데이노베이트",
+      "score": 0.14283496141433716,
+      "n_articles": 1,
+      "ret": 0.013272077590607445,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "357880",
+      "name": "SKAI",
+      "score": 0.6056413054466248,
+      "n_articles": 1,
+      "ret": -0.03644067796610173,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "373160",
+      "name": "데이원컴퍼니",
+      "score": 0.2840801477432251,
+      "n_articles": 1,
+      "ret": -0.02546296296296291,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "375500",
+      "name": "DL이앤씨",
+      "score": 0.29286538312832516,
+      "n_articles": 3,
+      "ret": 0.0,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "377300",
+      "name": "카카오페이",
+      "score": 0.4715391993522644,
+      "n_articles": 1,
+      "ret": -0.012012012012011963,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "378800",
+      "name": "샤페론",
+      "score": 0.3551325798034668,
+      "n_articles": 1,
+      "ret": -0.004024144869215318,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    },
+    {
+      "code": "403550",
+      "name": "쏘카",
+      "score": 0.43971988558769226,
+      "n_articles": 1,
+      "ret": 0.007150153217568844,
+      "reason": "RET_OUT_OF_BAND",
+      "rank": null
+    }
+  ],
+  "plans": [
+    {
+      "code": "005380",
+      "name": "현대차",
+      "last": 327000.0,
+      "limit_price": 337000,
+      "qty": 1
+    },
+    {
+      "code": "002020",
+      "name": "코오롱",
+      "last": 24500.0,
+      "limit_price": 25250,
+      "qty": 26
+    }
+  ],
+  "no_trade_reasons": [],
+  "prev_hash": "c7673e1a55aa3686ed5e7fce5d9c339b7a56f4cbf2f848ec2cc02e9b11b814bf",
+  "hash": "49d81a8541da349f70a848016f38272a7f19b5dbcb7e84586cbc6fe87e986b87"
+}
